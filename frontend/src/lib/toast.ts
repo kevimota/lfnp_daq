@@ -29,8 +29,15 @@ function createToastStore() {
       const id = nextToastId();
       const newToast = { id, message, type, duration };
 
-      update(toasts => [...toasts, newToast]);
+      let added = false;
+      update(toasts => {
+        // One visible toast per message; parallel 401s would otherwise stack.
+        if (toasts.some(t => t.message === message)) return toasts;
+        added = true;
+        return [...toasts, newToast];
+      });
 
+      if (!added) return;
       if (duration > 0) {
         setTimeout(() => {
           this.remove(id);
