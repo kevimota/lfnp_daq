@@ -1,7 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import favicon from '$lib/assets/favicon.svg';
-  import { ChartNoAxesCombined, Cpu, List, PanelLeftClose, PanelRightClose, Tags, MonitorCheck } from '@lucide/svelte';
+  import { ChartNoAxesCombined, CircleHelp, Cpu, List, PanelLeftClose, PanelRightClose, Tags, MonitorCheck } from '@lucide/svelte';
 	import LoginButton from '../lib/components/LoginButton.svelte';
 	import { auth } from '$lib/auth';
 	import ToastContainer from '$lib/components/ToastContainer.svelte';
@@ -75,6 +75,12 @@
           <a href="/sensors" class="is-drawer-close:tooltip is-drawer-close:tooltip-right py-4" data-tip="Sensors">
             <MonitorCheck />
             <span class="is-drawer-close:hidden text-lg uppercase">Sensors</span>
+          </a>
+        </li>
+        <li>
+          <a href="/help" class="is-drawer-close:tooltip is-drawer-close:tooltip-right py-4" data-tip="Help">
+            <CircleHelp />
+            <span class="is-drawer-close:hidden text-lg uppercase">Help</span>
           </a>
         </li>
       </ul>
