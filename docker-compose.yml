@@ -69,6 +69,9 @@ services:
       target: prod
     ports:
       - "8000:8000"
+    environment:
+      # .env targets the dev service; prod is named daq-prod.
+      - DAQ_HOST=daq-prod
     depends_on:
       - postgresql
     profiles:
