@@ -93,6 +93,7 @@
     fast_trigger_threshold_mv: 0,
     fast_trigger_dc_offset: 0x8000,
     fast_trigger_dc_offset_mv: 0,
+    fast_trigger_edge: null as 'rising' | 'falling' | null,
   });
 
   let jsonConfig = $state('');
@@ -147,6 +148,7 @@
     newScan.fast_trigger_threshold_mv = preset.thresholdMv;
     newScan.fast_trigger_dc_offset = preset.offsetCode;
     newScan.fast_trigger_dc_offset_mv = preset.offsetMv;
+    newScan.fast_trigger_edge = preset.edge;
     tr0PresetOpen = false;
   }
 
@@ -261,6 +263,7 @@
       newScan.fast_trigger_threshold_mv = tr0ThresholdCodeToMv(newScan.fast_trigger_threshold);
       newScan.fast_trigger_dc_offset = config.fast_trigger_dc_offset ?? 0x8000;
       newScan.fast_trigger_dc_offset_mv = tr0DcOffsetCodeToMv(newScan.fast_trigger_dc_offset);
+      newScan.fast_trigger_edge = config.fast_trigger_edge ?? null;
       syncJson();
     } catch {}
   }
@@ -290,6 +293,7 @@
               fast_trigger_threshold_mv: newScan.fast_trigger_threshold_mv,
               fast_trigger_dc_offset: newScan.fast_trigger_dc_offset,
               fast_trigger_dc_offset_mv: newScan.fast_trigger_dc_offset_mv,
+              fast_trigger_edge: newScan.fast_trigger_edge,
               channels: newScan.channels,
             }
           : {}),
@@ -342,6 +346,7 @@
         newScan.fast_trigger_dc_offset = parsed.fast_trigger_dc_offset;
         newScan.fast_trigger_dc_offset_mv = tr0DcOffsetCodeToMv(newScan.fast_trigger_dc_offset);
       }
+      if (parsed.fast_trigger_edge !== undefined) newScan.fast_trigger_edge = parsed.fast_trigger_edge;
       if (parsed.channels) newScan.channels = parsed.channels;
       if (newScan.type === 'digitizer_scan' && newScan.channels.length === 0) {
         newScan.channels = defaultChannels();
@@ -408,6 +413,7 @@
       fast_trigger_threshold_mv: 0,
       fast_trigger_dc_offset: 0x8000,
       fast_trigger_dc_offset_mv: 0,
+      fast_trigger_edge: null,
     };
     jsonConfig = '';
     useJsonEditor = false;
@@ -711,6 +717,14 @@
                     <select class="select select-bordered" bind:value={newScan.fast_trigger_digitizing}>
                       <option value={false}>No</option>
                       <option value={true}>Yes</option>
+                    </select>
+                  </label>
+                  <label class="form-control w-full">
+                    <span class="label-text">TR0 Trigger Edge</span>
+                    <select class="select select-bordered" bind:value={newScan.fast_trigger_edge}>
+                      <option value={null}>Board default (rising)</option>
+                      <option value="rising">Rising</option>
+                      <option value="falling">Falling</option>
                     </select>
                   </label>
                   <div class="form-control w-full">

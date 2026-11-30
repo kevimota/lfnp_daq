@@ -168,6 +168,11 @@ def update_configuration(config_id: int, req: RunCreateRequest, session: Session
     config.fast_trigger_digitizing = req.fast_trigger_digitizing if req.trigger_mode and "fast" in req.trigger_mode else False
     config.fast_trigger_threshold = req.fast_trigger_threshold
     config.fast_trigger_dc_offset = req.fast_trigger_dc_offset
+    config.fast_trigger_edge = (
+        req.fast_trigger_edge or None
+        if req.trigger_mode and "fast" in req.trigger_mode
+        else None
+    )
     session.add(config)
     session.commit()
     session.refresh(config)
@@ -357,6 +362,12 @@ def _validate_scan_params(req: RunCreateRequest, session) -> None:
                     ),
                 )
 
+        if req.fast_trigger_edge not in (None, "", "rising", "falling"):
+            raise HTTPException(
+                status_code=400,
+                detail="fast_trigger_edge must be 'rising' or 'falling'",
+            )
+
         if req.channels:
             n_channels = _DIGITIZER_CHANNEL_COUNTS[board_model]
             for ch in req.channels:
@@ -391,6 +402,9 @@ def create_run(req: RunCreateRequest, session: SessionDep):
     fast_digitizing = req.fast_trigger_digitizing
     if not (req.trigger_mode and "fast" in req.trigger_mode):
         fast_digitizing = False
+    fast_edge = req.fast_trigger_edge or None
+    if not (req.trigger_mode and "fast" in req.trigger_mode):
+        fast_edge = None
     config = DAQConfiguration(
         type=req.type or "hv_scan",
         voltage_points=req.voltage_points,
@@ -411,6 +425,7 @@ def create_run(req: RunCreateRequest, session: SessionDep):
         fast_trigger_digitizing=fast_digitizing,
         fast_trigger_threshold=req.fast_trigger_threshold,
         fast_trigger_dc_offset=req.fast_trigger_dc_offset,
+        fast_trigger_edge=fast_edge,
     )
     session.add(config)
     session.commit()

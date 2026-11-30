@@ -36,6 +36,7 @@ def init_db(session: Session) -> None:
         "ALTER TABLE daq_configuration ADD COLUMN IF NOT EXISTS fast_trigger_digitizing BOOLEAN",
         "ALTER TABLE daq_configuration ADD COLUMN IF NOT EXISTS fast_trigger_threshold INTEGER",
         "ALTER TABLE daq_configuration ADD COLUMN IF NOT EXISTS fast_trigger_dc_offset INTEGER",
+        "ALTER TABLE daq_configuration ADD COLUMN IF NOT EXISTS fast_trigger_edge VARCHAR",
         "ALTER TABLE daq_configuration DROP COLUMN IF EXISTS digitizer_config",
         # Add FK constraint on daq_runs.configuration_id (idempotent: ignore
         # if the constraint already exists).

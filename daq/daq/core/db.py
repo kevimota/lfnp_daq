@@ -75,6 +75,7 @@ class DAQConfigurationDB(SQLModel, table=True):
     fast_trigger_digitizing: Optional[bool] = Field(default=None)
     fast_trigger_threshold: Optional[int] = Field(default=None)
     fast_trigger_dc_offset: Optional[int] = Field(default=None)
+    fast_trigger_edge: Optional[str] = Field(default=None)
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_type=DateTime(timezone=True),
