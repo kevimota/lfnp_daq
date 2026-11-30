@@ -71,6 +71,7 @@
     fast_trigger_digitizing: boolean | null;
     fast_trigger_threshold: number | null;
     fast_trigger_dc_offset: number | null;
+    fast_trigger_edge: string | null;
     created_at: string;
   }
 
@@ -199,6 +200,7 @@
   let editTriggerModeThresholdMv = $state<number>(0);
   let editTriggerModeDcOffset = $state<number>(0x8000);
   let editTriggerModeDcOffsetMv = $state<number>(0);
+  let editTriggerModeEdge = $state<'rising' | 'falling' | null>(null);
   let editChannels = $state<DigitizerChannel[]>([]);
   let editVoltagePoints = $state<{ slot: number; channel: number; voltage: number }[][]>([]);
   let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -344,6 +346,7 @@
       editTriggerModeThresholdMv = tr0ThresholdCodeToMv(editTriggerModeThreshold);
       editTriggerModeDcOffset = data.fast_trigger_dc_offset ?? 0x8000;
       editTriggerModeDcOffsetMv = tr0DcOffsetCodeToMv(editTriggerModeDcOffset);
+      editTriggerModeEdge = (data.fast_trigger_edge as 'rising' | 'falling' | null) ?? null;
     } catch {}
   }
 
@@ -368,6 +371,7 @@
     editTriggerModeThresholdMv = preset.thresholdMv;
     editTriggerModeDcOffset = preset.offsetCode;
     editTriggerModeDcOffsetMv = preset.offsetMv;
+    editTriggerModeEdge = preset.edge;
     tr0PresetOpen = false;
   }
 
@@ -741,6 +745,7 @@
             fast_trigger_threshold_mv: editTriggerModeThresholdMv,
             fast_trigger_dc_offset: editTriggerModeDcOffset,
             fast_trigger_dc_offset_mv: editTriggerModeDcOffsetMv,
+            fast_trigger_edge: editTriggerModeEdge,
             channels: editChannels,
           }
         : {}),
@@ -787,6 +792,7 @@
           editTriggerModeDcOffset = parsed.fast_trigger_dc_offset;
           editTriggerModeDcOffsetMv = tr0DcOffsetCodeToMv(editTriggerModeDcOffset);
         }
+        if (parsed.fast_trigger_edge !== undefined) editTriggerModeEdge = parsed.fast_trigger_edge;
         if (parsed.channels) editChannels = parsed.channels;
         if (editScanType === 'digitizer_scan' && editChannels.length === 0) {
           editChannels = defaultChannels();
@@ -852,6 +858,7 @@
         fast_trigger_digitizing: editScanType === 'digitizer_scan' ? editTriggerModeDigitizing : null,
         fast_trigger_threshold: editScanType === 'digitizer_scan' ? editTriggerModeThreshold : null,
         fast_trigger_dc_offset: editScanType === 'digitizer_scan' ? editTriggerModeDcOffset : null,
+        fast_trigger_edge: editScanType === 'digitizer_scan' ? editTriggerModeEdge : null,
         channels: editScanType === 'digitizer_scan' ? editChannels : null,
       };
       const { data } = await api.put(`/daq/configs/${config.id}`, body);
@@ -879,6 +886,7 @@
       editTriggerModeThresholdMv = tr0ThresholdCodeToMv(editTriggerModeThreshold);
       editTriggerModeDcOffset = data.fast_trigger_dc_offset ?? 0x8000;
       editTriggerModeDcOffsetMv = tr0DcOffsetCodeToMv(editTriggerModeDcOffset);
+      editTriggerModeEdge = (data.fast_trigger_edge as 'rising' | 'falling' | null) ?? null;
       editJson = '';
     } catch (err: any) {
       toast.error(formatApiError(err, 'Failed to update configuration'));
@@ -1360,6 +1368,14 @@
                       <select class="select select-bordered" bind:value={editTriggerModeDigitizing}>
                         <option value={false}>No</option>
                         <option value={true}>Yes</option>
+                      </select>
+                    </label>
+                    <label class="form-control flex flex-col w-full">
+                      <span class="label-text">TR0 Trigger Edge</span>
+                      <select class="select select-bordered" bind:value={editTriggerModeEdge}>
+                        <option value={null}>Board default (rising)</option>
+                        <option value="rising">Rising</option>
+                        <option value="falling">Falling</option>
                       </select>
                     </label>
                     <div class="form-control flex flex-col w-full">

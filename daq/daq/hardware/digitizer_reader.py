@@ -552,6 +552,7 @@ class DigitizerScanner:
             "ch_self_trigger": f"0x{ch_self:04X}",
             "grp_self_trigger": f"0x{grp_self:04X}",
             "digitizing": "ON" if digitizing else "OFF",
+            "fast_edge": getattr(self.driver, "fast_trigger_edge", None) or "",
             "thresholds": [
                 f"0x{v:04X}" for v in (self.driver.fast_trigger_thresholds or [])
             ],
@@ -569,7 +570,7 @@ class DigitizerScanner:
 
         _LOG.info(
             "trigger state verified: ext=%s sw=%s fast=%s ch_self=0x%04X "
-            "grp_self=0x%04X io=%s post=%s digitizing=%s thresholds=%s "
+            "grp_self=0x%04X io=%s post=%s digitizing=%s edge=%s thresholds=%s "
             "dc_offsets=%s",
             self._trigger_state["ext"],
             self._trigger_state["sw"],
@@ -579,6 +580,7 @@ class DigitizerScanner:
             self._trigger_state["io_level"],
             self._trigger_state["post_trigger_size"],
             self._trigger_state["digitizing"],
+            self._trigger_state["fast_edge"] or "default",
             self._trigger_state["thresholds"],
             self._trigger_state["dc_offsets"],
         )
@@ -1011,6 +1013,7 @@ class DigitizerScanner:
             "trigger_ch_self_trigger": self._trigger_state.get("ch_self_trigger", ""),
             "trigger_grp_self_trigger": self._trigger_state.get("grp_self_trigger", ""),
             "trigger_fast_digitizing": self._trigger_state.get("digitizing", ""),
+            "trigger_fast_edge": self._trigger_state.get("fast_edge", ""),
             "trigger_fast_thresholds": self._trigger_state.get("thresholds", []),
             "trigger_fast_dc_offsets": self._trigger_state.get("dc_offsets", []),
             "number_of_triggers": int(self._target),

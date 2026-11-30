@@ -26,6 +26,7 @@ class DAQConfigResponse(SQLModel):
     fast_trigger_digitizing: Optional[bool] = None
     fast_trigger_threshold: Optional[int] = None
     fast_trigger_dc_offset: Optional[int] = None
+    fast_trigger_edge: Optional[str] = None
     created_at: datetime
 class RunCreateRequest(SQLModel):
     type: str = "hv_scan"
@@ -47,6 +48,7 @@ class RunCreateRequest(SQLModel):
     fast_trigger_digitizing: Optional[bool] = None
     fast_trigger_threshold: Optional[int] = None
     fast_trigger_dc_offset: Optional[int] = None
+    fast_trigger_edge: Optional[str] = None
     label: Optional[str] = None
     comments: Optional[str] = None
 class DAQRunResponse(SQLModel):
@@ -99,6 +101,7 @@ class DAQConfiguration(SQLModel, table=True):
     fast_trigger_digitizing: Optional[bool] = Field(default=None)
     fast_trigger_threshold: Optional[int] = Field(default=None)
     fast_trigger_dc_offset: Optional[int] = Field(default=None)
+    fast_trigger_edge: Optional[str] = Field(default=None)
     created_at: datetime = Field(
         default_factory=_utcnow,
         sa_type=DateTime(timezone=True),

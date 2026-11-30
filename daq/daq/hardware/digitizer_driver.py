@@ -128,6 +128,9 @@ class DigitizerDriver(ABC):
         self.calibrated = False
         self._resolved_frequency_hz = self.default_frequency_hz or 0
         self.fast_trigger_digitizing = False
+        #: TR0 trigger edge applied to board register 0x8000 bit 6 ("rising",
+        #: "falling", or None when the board default was left untouched).
+        self.fast_trigger_edge: str | None = None
         #: Per-group TR0 readback values (populated by configure_triggers) so
         #: the run metadata records what the board actually accepted.
         self.fast_trigger_thresholds: list[int] = []
@@ -449,6 +452,31 @@ class X742Driver(DigitizerDriver):
             code = int(offset)
             for ch in self.enabled_channels:
                 self._caen_call(dev.set_channel_dc_offset, ch, code)
+
+        # TR0 comparator edge, shared with channel self-trigger. Board
+        # Configuration 0x8000 bit 6: 0 = rising (default), 1 = falling. The
+        # 0x8004 (BitSet) / 0x8008 (BitClear) aliases change only bit 6.
+        edge = cfg.get("fast_trigger_edge")
+        if edge in ("rising", "falling"):
+            self._caen_call(
+                dev.write_register, 0x8004 if edge == "falling" else 0x8008, 0x40
+            )
+            self.fast_trigger_edge = edge
+            try:
+                bit6 = (int(self._caen_call(dev.read_register, 0x8000)) >> 6) & 1
+                _LOG.info(
+                    "DT5742: TR0 trigger polarity set to %s edge "
+                    "(0x8000 bit6=%d)",
+                    edge,
+                    bit6,
+                )
+            except Exception as e:
+                _LOG.warning(
+                    "DT5742: TR0 trigger polarity readback failed (%s); "
+                    "assuming %s edge",
+                    e,
+                    edge,
+                )
 
         if cfg.get("fast_trigger_digitizing") is not None:
             self.fast_trigger_digitizing = bool(cfg["fast_trigger_digitizing"])

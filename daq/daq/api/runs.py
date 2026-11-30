@@ -382,6 +382,8 @@ async def start_scan(run_id: int, req: RunStartRequest | None = None):
                 config["fast_trigger_thresholds"] = [config_row.fast_trigger_threshold] * 2
             if config_row.fast_trigger_dc_offset is not None:
                 config["fast_trigger_dc_offsets"] = [config_row.fast_trigger_dc_offset] * 2
+            if fast_mode and config_row.fast_trigger_edge:
+                config["fast_trigger_edge"] = config_row.fast_trigger_edge
 
     power_interface = None
     if ps_row is not None:

@@ -69,18 +69,19 @@ export type Tr0Preset = {
   thresholdCode: number;
   offsetMv: number;
   thresholdMv: number;
+  edge: 'rising' | 'falling';
 };
 
 // DT5742 manual Table 9.1 (mezzanine PCB rev >= 1). Codes are the manual's
 // exact values; the mV values are their connector-referred equivalents.
 export const TR0_PRESETS: Tr0Preset[] = [
-  { id: 'ecl', label: 'ECL', offsetCode: 0x55A0, thresholdCode: 0x6666, offsetMv: -662, thresholdMv: 0 },
-  { id: 'nim', label: 'NIM (0 to -800 mV)', offsetCode: 0x8000, thresholdCode: 0x51C6, offsetMv: 0, thresholdMv: -400 },
-  { id: 'neg400', label: 'Negative 0 to -400 mV', offsetCode: 0x8000, thresholdCode: 0x5C16, offsetMv: 0, thresholdMv: -200 },
-  { id: 'neg200', label: 'Negative 0 to -200 mV', offsetCode: 0x8000, thresholdCode: 0x613E, offsetMv: 0, thresholdMv: -100 },
-  { id: 'bipolar', label: 'Bipolar', offsetCode: 0x8000, thresholdCode: 0x6666, offsetMv: 0, thresholdMv: 0 },
-  { id: 'ttl', label: 'TTL / Positive >= 2 V', offsetCode: 0xA800, thresholdCode: 0x6666, offsetMv: 625, thresholdMv: 0 },
-  { id: 'pos2', label: 'Positive 0 to 2 V', offsetCode: 0x91A7, thresholdCode: 0x6666, offsetMv: 276, thresholdMv: 0 },
+  { id: 'ecl', label: 'ECL', offsetCode: 0x55A0, thresholdCode: 0x6666, offsetMv: -662, thresholdMv: 0, edge: 'falling' },
+  { id: 'nim', label: 'NIM (0 to -800 mV)', offsetCode: 0x8000, thresholdCode: 0x51C6, offsetMv: 0, thresholdMv: -400, edge: 'falling' },
+  { id: 'neg400', label: 'Negative 0 to -400 mV', offsetCode: 0x8000, thresholdCode: 0x5C16, offsetMv: 0, thresholdMv: -200, edge: 'falling' },
+  { id: 'neg200', label: 'Negative 0 to -200 mV', offsetCode: 0x8000, thresholdCode: 0x613E, offsetMv: 0, thresholdMv: -100, edge: 'falling' },
+  { id: 'bipolar', label: 'Bipolar', offsetCode: 0x8000, thresholdCode: 0x6666, offsetMv: 0, thresholdMv: 0, edge: 'rising' },
+  { id: 'ttl', label: 'TTL / Positive >= 2 V', offsetCode: 0xA800, thresholdCode: 0x6666, offsetMv: 625, thresholdMv: 0, edge: 'rising' },
+  { id: 'pos2', label: 'Positive 0 to 2 V', offsetCode: 0x91A7, thresholdCode: 0x6666, offsetMv: 276, thresholdMv: 0, edge: 'rising' },
 ];
 
 export function samplingOptions(boardModel: number): number[] {
