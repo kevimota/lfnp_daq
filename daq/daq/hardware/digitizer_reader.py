@@ -216,7 +216,9 @@ class DigitizerScanner:
     @property
     def goal_collected(self) -> int:
         """Count that drives the goal/progress (physical in 2-trigger modes)."""
-        return self._physical_collected if self._count_physical_only else self._collected
+        return (
+            self._physical_collected if self._count_physical_only else self._collected
+        )
 
     @property
     def random_collected(self) -> int:
@@ -351,8 +353,9 @@ class DigitizerScanner:
         )
         self.calibrated = driver.calibrated
         self.sampling_frequency_hz = float(self.driver._resolved_frequency_hz or 0.0)
-        self.supports_fast_trigger = getattr(self.driver, "supports_fast_trigger", False)
-        self.tr0_attenuation = int(getattr(self.driver, "tr0_attenuation", 1))
+        self.supports_fast_trigger = getattr(
+            self.driver, "supports_fast_trigger", False
+        )
 
         self._trace("malloc_readout_buffer")
         readout_size = dev.malloc_readout_buffer()
@@ -479,8 +482,11 @@ class DigitizerScanner:
             try:
                 return fn()
             except Exception as e:  # a getter failing is itself a problem
-                _LOG.warning("trigger readback call %s failed (%s)",
-                             getattr(fn, "__name__", fn), e)
+                _LOG.warning(
+                    "trigger readback call %s failed (%s)",
+                    getattr(fn, "__name__", fn),
+                    e,
+                )
                 return None
 
         actual = {
@@ -500,8 +506,10 @@ class DigitizerScanner:
             _LOG.warning("DT5742: failed to read I/O level")
             io_level_str = "UNKNOWN"
         else:
-            io_level_str = "NIM" if io_level == IOLevel.NIM else (
-                "TTL" if io_level == IOLevel.TTL else str(io_level)
+            io_level_str = (
+                "NIM"
+                if io_level == IOLevel.NIM
+                else ("TTL" if io_level == IOLevel.TTL else str(io_level))
             )
 
         # Self-trigger state (diagnostic only; not forced, because DT5742
@@ -555,7 +563,8 @@ class DigitizerScanner:
         if (ch_self or grp_self) and board_model == 27:
             _LOG.warning(
                 "trigger self-trigger state unexpected: ch=0x%04X grp=0x%04X",
-                ch_self, grp_self,
+                ch_self,
+                grp_self,
             )
 
         _LOG.info(
@@ -617,9 +626,7 @@ class DigitizerScanner:
         # 2-trigger mode: random events are recorded but only physical
         # (fast/external) triggers advance the goal.
         self._count_physical_only = has_random and has_physical
-        self._sw_interval = (
-            (1.0 / freq) if (has_random and freq > 0) else None
-        )
+        self._sw_interval = (1.0 / freq) if (has_random and freq > 0) else None
 
         self._events = []
         self._timestamps = []
@@ -631,7 +638,9 @@ class DigitizerScanner:
         self._charges = []
         self._waveforms = []
         self._tr0_waveforms = []
-        self._trigger_sources = []  # per-event trigger attribution (always "mixed" in simultaneous)
+        self._trigger_sources = (
+            []
+        )  # per-event trigger attribution (always "mixed" in simultaneous)
         self._collected = 0
         self._physical_collected = 0
         self._random_collected = 0
@@ -964,12 +973,16 @@ class DigitizerScanner:
         # TR0 (fast trigger digitizing) waveforms per acquisition group. Only
         # written when the driver actually enabled digitization, so a config
         # with fast_trigger_digitizing=false/None produces no tr0_g* branches.
-        if self._tr0_waveforms and getattr(self.driver, "fast_trigger_digitizing", False):
+        if self._tr0_waveforms and getattr(
+            self.driver, "fast_trigger_digitizing", False
+        ):
             for g in range(self.driver.n_groups):
                 arr = np.full((n, rec_len), np.nan, dtype=np.float32)
                 for e in range(n):
                     w = None
-                    if self._tr0_waveforms[e] is not None and g < len(self._tr0_waveforms[e]):
+                    if self._tr0_waveforms[e] is not None and g < len(
+                        self._tr0_waveforms[e]
+                    ):
                         w = self._tr0_waveforms[e][g]
                     if w is not None:
                         arr[e, : w.shape[0]] = w[:rec_len]
@@ -992,7 +1005,9 @@ class DigitizerScanner:
             "trigger_sw_mode": self._trigger_state.get("sw", ""),
             "trigger_fast_mode": self._trigger_state.get("fast", ""),
             "trigger_io_level": self._trigger_state.get("io_level", ""),
-            "trigger_post_trigger_size": int(self._trigger_state.get("post_trigger_size", 0)),
+            "trigger_post_trigger_size": int(
+                self._trigger_state.get("post_trigger_size", 0)
+            ),
             "trigger_ch_self_trigger": self._trigger_state.get("ch_self_trigger", ""),
             "trigger_grp_self_trigger": self._trigger_state.get("grp_self_trigger", ""),
             "trigger_fast_digitizing": self._trigger_state.get("digitizing", ""),
@@ -1005,9 +1020,8 @@ class DigitizerScanner:
             "sw_triggers_sent": int(self._sw_triggers_sent),
             "count_physical_only": bool(self._count_physical_only),
             "input_range_vpp": float(self.input_range_vpp or 0.0),
-            "tr0_attenuation": int(self.tr0_attenuation),
             "tr0_input_range_vpp": (
-                float(self.tr0_attenuation * (self.input_range_vpp or 0.0))
+                float((self.input_range_vpp or 0.0))
                 if self.supports_fast_trigger
                 else 0.0
             ),

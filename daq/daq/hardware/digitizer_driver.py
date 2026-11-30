@@ -297,10 +297,6 @@ class X742Driver(DigitizerDriver):
     default_frequency_hz = 5_000_000_000
     supported_frequencies_hz = list(_DRS4_FREQUENCIES_BY_HZ)
     supports_fast_trigger = True
-    #: TR0 is attenuated by 2 (mezzanine PCB rev >= 1) before the DRS4 and the
-    #: fast-trigger comparator. Extracted TR0 samples are scaled by this factor
-    #: so they are referred to the TR0 connector, like the analog channels.
-    tr0_attenuation = 2
 
     @property
     def n_groups(self) -> int:
@@ -476,9 +472,9 @@ class X742Driver(DigitizerDriver):
         list with one entry per acquisition group (``None`` when the group is
         absent or TR0 digitizing is disabled), read from the per-group TR0
         channel (index ``channels_per_group``) whenever
-        ``fast_trigger_digitizing`` is enabled. TR0 samples are scaled by
-        ``tr0_attenuation`` so they are referred to the TR0 connector (the
-        input is attenuated before the DRS4), matching the analog channels.
+        ``fast_trigger_digitizing`` is enabled. TR0 samples are raw: the
+        connector-referred value is twice the stored sample (TR0 is
+        attenuated by 2 before the DRS4).
         """
         if not isinstance(evt, X742Event):
             return None
@@ -516,8 +512,8 @@ class X742Driver(DigitizerDriver):
                         data_channel[self.channels_per_group], dtype=np.float32
                     )
                     if tr0_wf.size:
-                        # Refer the attenuated TR0 samples to the connector.
-                        tr0_waveforms[g_idx] = tr0_wf * self.tr0_attenuation
+                        # Store raw; the connector value is 2x (TR0 is attenuated by 2).
+                        tr0_waveforms[g_idx] = tr0_wf
         if not any(w is not None for w in waveforms):
             return None
         return waveforms, scalars, tr0_waveforms
