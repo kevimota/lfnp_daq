@@ -54,6 +54,8 @@ services:
       target: dev
     ports:
       - "8000:8000"
+    environment:
+      - DAQ_HOST=daq-dev
     volumes:
       - ./backend:/backend
     depends_on:
@@ -70,7 +72,6 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # .env targets the dev service; prod is named daq-prod.
       - DAQ_HOST=daq-prod
     depends_on:
       - postgresql
