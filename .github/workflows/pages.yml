@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'frontend/src/lib/content/user-guide.md'
+      - 'frontend/src/lib/content/guide/**'
       - 'frontend/static/help-assets/**'
       - 'docs/**'
       - '.github/workflows/pages.yml'
@@ -28,16 +28,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # One source of truth: the app's guide is copied into the site with the
-      # front matter Jekyll needs. The copy is generated, never committed.
+      # One source of truth: the app's guide pages are copied into the site with
+      # the front matter Jekyll needs. The copy is generated, never committed.
       - name: Assemble site
         run: |
-          {
-            echo '---'
-            echo 'title: LFNP DAQ User Guide'
-            echo '---'
-            cat frontend/src/lib/content/user-guide.md
-          } > docs/user-guide.md
+          mkdir -p docs/guide
+          for file in frontend/src/lib/content/guide/*.md; do
+            name=$(basename "$file")
+            title=$(grep -m1 '^# ' "$file" | sed 's/^# //')
+            {
+              echo '---'
+              echo "title: \"$title\""
+              echo '---'
+              cat "$file"
+            } > "docs/guide/$name"
+            if [ "$name" != "index.md" ]; then
+              printf '\n\n---\n\n[← Back to the guide](index.md)\n' >> "docs/guide/$name"
+            fi
+          done
           if [ -d frontend/static/help-assets ]; then
             mkdir -p docs/help-assets
             cp -r frontend/static/help-assets/. docs/help-assets/

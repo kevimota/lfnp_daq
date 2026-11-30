@@ -4,3 +4,8 @@ theme: jekyll-theme-minimal
 markdown: kramdown
 kramdown:
   input: GFM
+plugins:
+  - jekyll-relative-links
+relative_links:
+  enabled: true
+  collections: false

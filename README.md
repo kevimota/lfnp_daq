@@ -117,7 +117,7 @@ avatar menu.
 
 A task-oriented walkthrough of every page, including ESP32 sensor and `curl`
 examples, is in the
-[user guide](frontend/src/lib/content/user-guide.md) — also rendered at
+[user guide](frontend/src/lib/content/guide/index.md) — also rendered at
 `/help` and published at <https://kevimota.github.io/lfnp_daq/>.
 
 ## Data flow
@@ -141,7 +141,7 @@ Run files live in `/data/daq/raw/run_<id>/`; cached ZIP downloads live in
 - [backend/README.md](backend/README.md) — REST API, database tables, auth.
 - [daq/README.md](daq/README.md) — scan engine, FSM, CAEN setup, output files.
 - [frontend/README.md](frontend/README.md) — pages, components, development.
-- [User guide](frontend/src/lib/content/user-guide.md) — operator instructions.
+- [User guide](frontend/src/lib/content/guide/index.md) — operator instructions.
 
 ## License
 

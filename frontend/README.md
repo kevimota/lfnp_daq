@@ -51,7 +51,9 @@ Svelte 5 web interface for the LFNP DAQ system. SvelteKit with runes
 | `src/lib/components/LoginButton.svelte` | Login modal and account dropdown. |
 | `src/lib/components/ToastContainer.svelte` | Renders toasts. |
 | `src/lib/components/LiveWaveformChart.svelte` | Live digitizer waveform chart. |
-| `src/lib/content/user-guide.md` | Canonical user guide, used by `/help` and GitHub Pages. |
+| `src/lib/content/guide/*.md` | Canonical user guide pages, used by `/help` and GitHub Pages. |
+| `src/lib/content/guide.ts` | Help page order, titles, and Markdown imports. |
+| `src/lib/components/HelpArticle.svelte` | Renders one guide page with `marked`. |
 
 ## Permissions
 
@@ -118,12 +120,18 @@ from the same host.
 
 ## Help page and GitHub Pages
 
-`/help` imports `$lib/content/user-guide.md?raw` and renders it with `marked`
-inside `prose prose-invert`. The guide is the single source of truth. The
-workflow in `.github/workflows/pages.yml` copies the same file into `docs/` and
-deploys it with Jekyll when it reaches `main`.
+The guide is split into pages under `$lib/content/guide/`. `guide.ts` defines
+their order and titles, imports each file with `?raw`, and the `/help` layout
+renders the navigation. `/help` shows `index.md`; `/help/<slug>` shows the
+matching page. Cross-page links are written as `page.md` and mapped to
+`/help/page` by `HelpArticle.svelte`.
+
+The guide is the single source of truth. The workflow in
+`.github/workflows/pages.yml` copies the same files into `docs/guide/` and
+deploys them with Jekyll when they reach `main`; `jekyll-relative-links` turns
+the `page.md` links into `page.html` there.
 
 Screenshot placeholders in the guide name the expected file under
 `static/help-assets/`. Add the image there and replace the placeholder with
-`![Description](help-assets/name.png)`; the relative path works both in the app
-and on the Pages site.
+`![Description](../help-assets/name.png)`; the relative path works both in the
+app and on the Pages site.
