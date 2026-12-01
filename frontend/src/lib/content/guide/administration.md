@@ -34,12 +34,24 @@ and active flag.
 4. Give the credentials to the user. They should log in and change the password
    under **Profile → Change Password**.
 
+<div style="border:2px dashed #64748b; border-radius:8px; padding:1rem; margin:1rem 0; text-align:center; color:#94a3b8;">
+  <strong>Screenshot placeholder</strong><br>
+  <code>../help-assets/admin-add-user.png</code><br>
+  Add User dialog with username, full name, email, and the Admin / Active flags.
+</div>
+
 ### Managing existing users
 
 - **Edit** — change the username, full name, email, admin flag, or active flag.
 - **Reset password** — generates a new temporary password and immediately
   invalidates the old one. Copy it from the dialog.
 - **Delete** — removes the account. You cannot delete your own account.
+
+<div style="border:2px dashed #64748b; border-radius:8px; padding:1rem; margin:1rem 0; text-align:center; color:#94a3b8;">
+  <strong>Screenshot placeholder</strong><br>
+  <code>../help-assets/admin-edit-user.png</code><br>
+  Edit User dialog with the account fields and the Admin / Active flags.
+</div>
 
 Turning **Active** off blocks login without deleting the user or their history.
 Usernames and emails must stay unique. Users can only edit their own profile and
