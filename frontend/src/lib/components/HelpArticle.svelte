@@ -33,6 +33,14 @@
   const html = $derived(marked.parse(markdown, { async: false }));
 </script>
 
-<article class="prose prose-invert max-w-none [&_img]:mx-auto [&_img]:block">
+<article class="prose prose-invert max-w-none">
   {@html html}
 </article>
+
+<style>
+  article :global(img) {
+    display: block;
+    margin-left: auto;
+    margin-right: auto;
+  }
+</style>
