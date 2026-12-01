@@ -36,9 +36,9 @@ run directory changes. See [Scan detail](scan-detail.md) for the Download tab.
 
 For deeper API details and hardware setup:
 
-- [Backend](https://github.com/kevimota/lfnp_daq/blob/main/backend/README.md) —
+- <a href="https://github.com/kevimota/lfnp_daq/blob/main/backend/README.md" target="_blank" rel="noopener">Backend</a> —
   REST API, database, authentication.
-- [DAQ](https://github.com/kevimota/lfnp_daq/blob/main/daq/README.md) — scan
+- <a href="https://github.com/kevimota/lfnp_daq/blob/main/daq/README.md" target="_blank" rel="noopener">DAQ</a> — scan
   engine, FSM, CAEN setup, output files.
-- [Frontend](https://github.com/kevimota/lfnp_daq/blob/main/frontend/README.md) —
+- <a href="https://github.com/kevimota/lfnp_daq/blob/main/frontend/README.md" target="_blank" rel="noopener">Frontend</a> —
   pages and components.
