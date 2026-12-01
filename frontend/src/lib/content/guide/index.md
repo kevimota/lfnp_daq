@@ -4,11 +4,6 @@ This guide explains how to use the LFNP data acquisition system: logging in,
 registering hardware, creating and running scans, reading live data, downloading
 results, and managing sensors and users.
 
-> **Screenshots:** the dashed boxes below are placeholders. To fill one, put the
-> image in `frontend/static/help-assets/` and replace the box with
-> `![Description](../help-assets/name.png)`. The same relative path works in the
-> app and on the GitHub Pages site.
-
 ## Guide contents
 
 - [Overview](overview.md) — the dashboard.
@@ -48,9 +43,15 @@ and `FIRST_SUPERUSER_EMAIL` in `.env` the first time the backend starts.
 
 ## Logging in
 
-1. Open the frontend (development: `http://localhost:5173`).
+1. Open the frontend in your browser:
+   - development stack: port `DEV_PORT` (default `5173`);
+   - production stack: port `PROD_PORT` (default `3000`), or the address your
+     reverse proxy serves.
 2. Click **Login** in the top-right corner.
 3. Enter your username and password.
+
+`PUBLIC_API_URL` and `PUBLIC_API_PORT` configure the backend API address the
+frontend calls; they do not change the page URL.
 
 After logging in, the avatar menu gives you **Profile**, **Settings** (admin
 only), **Admin** (admin only), and **Logout**.
@@ -80,6 +81,18 @@ possible.
 3. Log in as the first superuser and change the password.
 4. Register the power supply and digitizer on [Hardware](hardware.md).
 5. Create a scan on [Scans](scans.md) and start it.
+
+### Register users
+
+1. Log in as an **admin** and open **Admin** from the avatar menu.
+2. Click **Add User** and enter the username, email, and full name.
+3. Leave **Admin** off for normal operators; enable it only for other admins.
+4. Keep **Active** on so the account can log in.
+5. Copy the temporary password from the dialog and give it to the user.
+6. Ask the user to log in and change it in **Profile → Change Password**.
+
+See [Administration → Registering users](administration.md#registering-users)
+for the field rules and account management.
 
 ### Run an HV scan
 

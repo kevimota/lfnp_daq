@@ -21,11 +21,7 @@ Row actions:
 - **Redo** (`finished`, `stopped`, `failed`) — start it again from the beginning.
 - **Delete** — remove the run and its data directory. This cannot be undone.
 
-<div style="border:2px dashed #64748b; border-radius:8px; padding:1rem; margin:1rem 0; text-align:center; color:#94a3b8;">
-  <strong>Screenshot placeholder</strong><br>
-  <code>../help-assets/scans-list.png</code><br>
-  Scans table with a few runs and the New Scan button visible.
-</div>
+![Scans table](../help-assets/scans-list.png)
 
 ## Creating a scan
 
@@ -60,6 +56,8 @@ Point 3: slot 0, channel 0 → 300 V
 Use **+ Add Point**, **+ Add Channel**, and **Remove** to build the sequence.
 The scan ramps to each point, waits, records `Samples per Point` readings, then
 moves to the next point.
+
+![New Scan modal with the HV Scan type.](../help-assets/scan-new-hv.png)
 
 ### Digitizer scan
 
@@ -103,17 +101,7 @@ Supported boards: **DT5742** (board model 18) and **DT5743** (board model 27).
 The hardware form lists other models, but the backend currently validates only
 these two. Register the device first on [Hardware](hardware.md).
 
-<div style="border:2px dashed #64748b; border-radius:8px; padding:1rem; margin:1rem 0; text-align:center; color:#94a3b8;">
-  <strong>Screenshot placeholder</strong><br>
-  <code>../help-assets/scan-new-hv.png</code><br>
-  New Scan modal with the HV Scan type and two voltage points.
-</div>
-
-<div style="border:2px dashed #64748b; border-radius:8px; padding:1rem; margin:1rem 0; text-align:center; color:#94a3b8;">
-  <strong>Screenshot placeholder</strong><br>
-  <code>../help-assets/scan-new-digitizer.png</code><br>
-  New Scan modal with the Digitizer Scan type and the TR0 settings visible.
-</div>
+![New Scan modal with the Digitizer Scan type.](../help-assets/scan-new-digitizer.png)
 
 Once a run exists, see [Scan detail](scan-detail.md) for monitoring and
 downloads.

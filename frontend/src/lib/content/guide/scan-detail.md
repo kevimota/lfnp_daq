@@ -32,11 +32,7 @@ sample/trigger counts. From there you can:
 **Live Data** shows the latest power-supply readings and, for digitizer scans,
 the latest waveforms. Use the header to collapse it.
 
-<div style="border:2px dashed #64748b; border-radius:8px; padding:1rem; margin:1rem 0; text-align:center; color:#94a3b8;">
-  <strong>Screenshot placeholder</strong><br>
-  <code>../help-assets/scan-detail-monitor.png</code><br>
-  Monitor tab during a running scan, with the progress bar and live data open.
-</div>
+![Monitor tab during a running scan.](../help-assets/scan-detail-monitor.png)
 
 ## Log
 
@@ -58,11 +54,7 @@ Lists every file in the run directory with its size. Download individual files
 or the whole run as a ZIP. The ZIP is cached on the DAQ and rebuilt automatically
 when the run data changes.
 
-<div style="border:2px dashed #64748b; border-radius:8px; padding:1rem; margin:1rem 0; text-align:center; color:#94a3b8;">
-  <strong>Screenshot placeholder</strong><br>
-  <code>../help-assets/scan-detail-download.png</code><br>
-  Download tab with a few result files and the Download All button.
-</div>
+![Download tab.](../help-assets/scan-detail-download.png)
 
 See [Reference](reference.md) for the files each run contains. To create another
 run, go back to [Scans](scans.md).

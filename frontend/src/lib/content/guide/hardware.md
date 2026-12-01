@@ -14,11 +14,7 @@ argument, and username. Passwords are never returned by the API.
 - **Delete** — removes the power supply and unlinks it from scan configurations.
   Existing configurations keep their other settings.
 
-<div style="border:2px dashed #64748b; border-radius:8px; padding:1rem; margin:1rem 0; text-align:center; color:#94a3b8;">
-  <strong>Screenshot placeholder</strong><br>
-  <code>../help-assets/hardware-power.png</code><br>
-  Hardware page showing the power-supply table.
-</div>
+![Power-supply table.](../help-assets/hardware-power.png)
 
 ## CAEN digitizers
 
@@ -35,10 +31,6 @@ base address, and comment.
   copy a detected link into a new digitizer.
 - **Delete** — removes the digitizer and unlinks it from configurations.
 
-<div style="border:2px dashed #64748b; border-radius:8px; padding:1rem; margin:1rem 0; text-align:center; color:#94a3b8;">
-  <strong>Screenshot placeholder</strong><br>
-  <code>../help-assets/hardware-digitizer.png</code><br>
-  Hardware page showing the digitizer table and the Test button.
-</div>
+![Digitizer table.](../help-assets/hardware-digitizer.png)
 
 Registered hardware is used when creating a scan; see [Scans](scans.md).

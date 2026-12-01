@@ -14,11 +14,7 @@ the backend. The page lets you browse their history:
 Each attribute gets its own chart. The time range cannot be in the future, and
 **To** must be later than **From**.
 
-<div style="border:2px dashed #64748b; border-radius:8px; padding:1rem; margin:1rem 0; text-align:center; color:#94a3b8;">
-  <strong>Screenshot placeholder</strong><br>
-  <code>../help-assets/sensors.png</code><br>
-  Sensors page with a sensor selected and two attribute charts.
-</div>
+![Sensors page.](../help-assets/sensors.png)
 
 ## Sending sensor data (ESP32)
 
