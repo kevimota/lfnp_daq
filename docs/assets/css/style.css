@@ -280,7 +280,8 @@ img {
 .content code {
   padding: 0.1rem 0.35rem;
   background: var(--base-300);
-  color: var(--accent);
+  color: var(--base-content);
+  border-left: 2px solid var(--primary);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.85em;
 }
@@ -290,11 +291,13 @@ img {
   padding: 0.9rem 1rem;
   overflow-x: auto;
   background: var(--base-300);
+  border-left: 3px solid var(--primary);
 }
 
 .content pre code {
   padding: 0;
   background: none;
+  border-left: 0;
   color: var(--base-content);
   font-size: 0.8rem;
   line-height: 1.55;
