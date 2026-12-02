@@ -4,10 +4,9 @@ title: LFNP DAQ
 
 # LFNP DAQ
 
-LFNP DAQ is a data acquisition system for particle detectors at the Laboratório
-de Física Nuclear e Partículas (LFNP). It controls CAEN high-voltage power
-supplies and digitizers, runs automated scans, streams live waveforms to the
-browser, and stores the results on disk.
+LFNP DAQ is a data acquisition system for particle detectors created by the team at Laboratório de Física Nuclear e Partículas (LFNP). It currently supports CAEN high-voltage power supplies and digitizers, runs automated scans, streams live waveforms to the browser, and stores the results on disk.
+
+The plan for this system is add more hardware and create new workflows compatible with the development in detector physics labs. 
 
 ## What it does
 
