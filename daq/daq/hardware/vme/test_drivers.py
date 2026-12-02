@@ -5,6 +5,7 @@ import unittest
 from .v1718 import V1718Bridge
 from .v1x90 import V1190Driver, V1290Driver
 from .v965 import V965Driver
+from .decode import EdgeMode
 
 
 class FakeBridge:
@@ -101,7 +102,7 @@ class V1x90DriverTests(unittest.TestCase):
         bridge = tdc_bridge(0x04A6, 0x00)
         driver = V1190Driver(bridge, 0xEE000000)
         driver.identify()
-        driver.set_edge_detection("pair")
+        driver.set_edge_detection(EdgeMode.PAIR)
         driver.set_resolution(100)
         opcodes = [v for addr, v in bridge.writes if addr == 0x102E]
         self.assertEqual(opcodes[-2:], [0x2500, 0])
