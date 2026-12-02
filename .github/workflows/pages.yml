@@ -1,0 +1,63 @@
+name: Publish help docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/src/lib/content/guide/**'
+      - 'frontend/static/help-assets/**'
+      - 'docs/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # One source of truth: the app's guide pages are copied into the site with
+      # the front matter Jekyll needs. The copy is generated, never committed.
+      - name: Assemble site
+        run: |
+          mkdir -p docs/guide
+          for file in frontend/src/lib/content/guide/*.md; do
+            name=$(basename "$file")
+            title=$(grep -m1 '^# ' "$file" | sed 's/^# //')
+            {
+              echo '---'
+              echo "title: \"$title\""
+              echo '---'
+              cat "$file"
+            } > "docs/guide/$name"
+            if [ "$name" != "index.md" ]; then
+              printf '\n\n---\n\n[← Back to the guide](index.md)\n' >> "docs/guide/$name"
+            fi
+          done
+          if [ -d frontend/static/help-assets ]; then
+            mkdir -p docs/help-assets
+            cp -r frontend/static/help-assets/. docs/help-assets/
+          fi
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/jekyll-build-pages@v1
+        with:
+          source: ./docs
+          destination: ./_site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./_site
+      - id: deployment
+        uses: actions/deploy-pages@v4

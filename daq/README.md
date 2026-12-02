@@ -1,22 +1,41 @@
 # DAQ Engine
 
-Data acquisition engine for detectors. Controls CAEN high-voltage power supplies, runs automated current-vs-voltage scans, and streams live data via WebSocket.
+Standalone FastAPI service that controls CAEN hardware, runs scans, streams live
+data, and writes the result files. The backend is the only client; it
+authenticates with the shared `DAQ_API_KEY`.
+
+- Framework: FastAPI
+- Hardware: `caen_libs` (CAEN HV wrapper and digitizer library)
+- Data root: `/data/daq/raw`
+- Port: `8001`
 
 ## Architecture
 
-The DAQ is a standalone FastAPI application with per-run finite state machine (FSM) instances:
-
 ```
-ScanManager dict[int, ScanContext]
-  ├── DAQFSM          — state machine & log file
-  ├── PowerSystemInterface — CAEN hardware bindings
-  ├── CurrentScanner  — iterates voltage points, ramps/monitors/records
-  ├── DataWriter      — CSV per voltage point + configuration.json
-  ├── DataBroadcaster — WebSocket push to connected browsers
-  └── asyncio.Task    — background scan loop
+ScanManager: dict[run_id, ScanContext]
+  ├── DAQFSM                 state machine + run log
+  ├── CaenPSInterface        CAEN HV bindings
+  ├── CurrentScanner / DigitizerScan
+  ├── DataWriter             CSV/ROOT files, configuration, progress
+  ├── DataBroadcaster        WebSocket clients for live data
+  └── asyncio.Task           background scan loop
 ```
 
-### FSM States
+Each run gets its own FSM, scanner, broadcaster, and task, so several runs can
+be active at once as long as they do not share hardware channels or a
+digitizer.
+
+## Scan types
+
+| Type | Class | What it does |
+|---|---|---|
+| `hv_scan` | `CurrentScanner` | Ramps HV through the voltage points and records power-supply samples. |
+| `digitizer_scan` | `DigitizerScan` | Acquires digitizer waveforms; if points contain HV channels it also ramps and samples power, otherwise the power supply is left untouched. |
+
+A digitizer scan with no voltage points still gets one acquisition point so the
+waveforms are recorded once.
+
+### FSM states
 
 ```
 INITIALIZING
@@ -27,136 +46,178 @@ INITIALIZING
      ▼ (start)                           │
   CONFIGURING ────┐                      │
      │            │ (pause)              │
-     ▼ (to_waiting)                    [stop]
-   WAITING ────────┤                     │
-     │            │                      │
-     ▼ (to_recording)                    │
-  RECORDING ──────┤                      │
-     │            │                      │
-     │  ┌── PAUSED                       │
-     │  │    │ (resume)                  │
-     │  │    └──► CONFIGURING            │
-     │  │                                │
-     ├──┼── (configure_next — more) ─────┘
-     │  │
-     ▼  └── (fail) ──► FAILED
+     ▼            ▼                      │
+   WAITING      PAUSED ──(resume)──▶ CONFIGURING
+     │
      ▼
-  FINISHED
+  RECORDING ──(pause)──▶ PAUSED
+     │
+     ▼
+  FINISHED / FAILED ──(stop)──▶ HALTED
 ```
+
+| State | Meaning |
+|---|---|
+| `initializing` | FSM created. |
+| `halted` | Ready to start, or stopped. |
+| `configuring` | Applying HV and waiting for the ramp. |
+| `waiting` | Waiting the configured settle time. |
+| `recording` | Sampling power and/or acquiring waveforms. |
+| `paused` | Paused by the user. |
+| `finished` | All selected points completed. |
+| `failed` | The scan hit an error; see `daq.log`. |
 
 ## Endpoints
 
+All HTTP endpoints require `X-DAQ-Key: <DAQ_API_KEY>`. The backend adds it.
+
 | Method | Path | Description |
-|--------|------|-------------|
-| POST | `/daq/runs/{run_id}/start` | Start a new scan |
-| POST | `/daq/runs/{run_id}/stop` | Stop an active scan |
-| POST | `/daq/runs/{run_id}/pause` | Pause (recording/waiting/configuring) |
-| POST | `/daq/runs/{run_id}/resume` | Resume from paused — redoes current point |
-| GET | `/daq/runs/{run_id}/status` | Current FSM state + HV point progress |
-| GET | `/daq/runs/{run_id}/info` | Detailed FSM info |
-| GET | `/daq/runs/{run_id}/log` | daq.log contents (active or filesystem) |
-| GET | `/daq/runs/{run_id}/files` | List files in run directory |
-| GET | `/daq/runs/{run_id}/files/{filename}` | Download individual file |
-| GET | `/daq/runs/{run_id}/download` | Download whole run as ZIP |
-| GET | `/daq/storage` | Disk usage of `/data/daq` |
-| WS | `/ws/{run_id}` | Live data stream |
-| GET | `/health` | Health check + active runs |
+|---|---|---|
+| GET | `/health` | Service status and active run IDs. |
+| POST | `/daq/runs/{id}/start` | Start a run. Body optional: `{"start_point": N}` or `{"points": [0,2]}`. |
+| POST | `/daq/runs/{id}/stop` | Stop the run. |
+| POST | `/daq/runs/{id}/pause` | Pause the run. |
+| POST | `/daq/runs/{id}/resume` | Resume from the current point. |
+| DELETE | `/daq/runs/{id}` | Delete the run directory and cached ZIP. |
+| GET | `/daq/runs/{id}/status` | Current FSM state and HV point. |
+| GET | `/daq/runs/{id}/info` | FSM info. |
+| GET | `/daq/runs/{id}/progress` | Per-point progress manifest. |
+| GET | `/daq/runs/{id}/log` | `daq.log`. |
+| GET | `/daq/runs/{id}/files` | File list with sizes. |
+| GET | `/daq/runs/{id}/files/{name}` | Download one file. |
+| GET | `/daq/runs/{id}/download` | Download the run ZIP (cached). |
+| GET | `/daq/storage` | Disk usage of `/data/daq`. |
+| POST | `/daq/digitizers/test` | Open one digitizer (`digitizer_id`). |
+| POST | `/daq/digitizers/scan` | Enumerate devices (`connection_type`, `conet_node`, `vme_base_address`). |
+| WS | `/ws/{id}` | Live data for one run. Requires the `x-daq-key` header. |
+
+Examples:
+
+```bash
+DAQ=http://localhost:8001
+KEY=your-daq-api-key
+
+curl -H "X-DAQ-Key: $KEY" $DAQ/health
+
+curl -X POST -H "X-DAQ-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{}' $DAQ/daq/runs/12/start
+
+curl -H "X-DAQ-Key: $KEY" $DAQ/daq/runs/12/progress
+curl -H "X-DAQ-Key: $KEY" $DAQ/daq/runs/12/files
+curl -OJ -H "X-DAQ-Key: $KEY" $DAQ/daq/runs/12/download
+```
+
+The backend proxies all of these and adds browser authentication, so users
+normally never call the DAQ directly.
+
+## CAEN setup
+
+The DAQ image builds in two stages and installs the CAEN libraries from
+`daq/caen-libs/`. Extract the vendor archives there before building:
+
+```
+daq/caen-libs/
+├── CAENVMELib-<version>/
+├── CAENComm-<version>/
+├── CAENDigitizer-<version>/
+└── CAENHVWrapper-<version>/
+```
+
+`install_CAEN.sh` runs each library's `lib/install_x64` and is invoked by the
+Dockerfile. The image also installs `libssl1.1` (pinned by SHA256) because the
+CAEN libraries link against it.
+
+Host requirements:
+
+- The container runs `privileged: true` with `/dev` and `/run/udev` mounted.
+- USB VME bridges (A2818/A3818/V1718) need the `CAENUSBdrvB` kernel module built
+  and loaded on the **host**; it is deliberately not installed in the image.
+- Network-connected mainframes only need the address and credentials entered in
+  the UI.
+
+## Supported hardware
+
+| Device | Notes |
+|---|---|
+| CAEN HV mainframes | SY1527, SY2527, SY4527, SY5527, N568, V65XX, N1470, V8100, N568E, DT55XX, FTK, DT55XXE, N1068, and the remaining CAEN system types. Link types: TCPIP, RS232, CAENET, USB, OPTLINK, USB_VCP, USB3, A4818. |
+| DT5742 | Board model `18`, DRS4, 16 channels, 5/2.5/1/0.75 GS/s, TR0 fast trigger. |
+| DT5743 | Board model `27`, SAMLONG, 8 channels, 3.2/1.6/0.8/0.4 GS/s, no TR0. |
+
+The hardware form lists other digitizer models, but scan creation validates only
+DT5742 and DT5743.
+
+Transient CAEN HV errors ("board/slot not present", connection/session errors)
+are retried: the scanner reconnects after 10 seconds and polls the ramp every 5
+seconds. Cleanup retries the final HV state up to 3 times. If `end_voltage` is
+below 100 V, channels are set to 15 V and then powered off; otherwise they are
+left at `end_voltage`.
+
+## Output
+
+Each run is written to `/data/daq/raw/run_<id>/`:
+
+| File | Contents |
+|---|---|
+| `power_data_point_<i>.csv` | One row per power sample. Columns: `timestamp`, `slot`, `channel`, `voltage`, `current`, `is_on`, `overcurrent`, `overvoltage`. |
+| `digitizer_point_<i>.root` | Waveforms and metadata for a digitizer point. |
+| `configuration.json` | The configuration used for the run. |
+| `progress.json` | Per-point status, voltages, samples/triggers, timestamps. |
+| `daq.log` | Timestamped FSM events, warnings, and failures. |
+
+### ROOT layout
+
+`digitizer_point_<i>.root` contains:
+
+- `digitizer` — a TTree with one entry per waveform:
+  - `event`, `timestamp`, `time_tag`, `start_cell`, `tdc`
+  - `peak`, `baseline`, `charge` (dropped for boards that do not provide them)
+  - `trigger_source`
+  - `ch<n>` — waveform arrays for each enabled channel
+  - `tr0_g<n>` — TR0 waveforms per group, only when TR0 digitizing is enabled
+- `meta` — an RNTuple with run/point IDs, board model, serial, firmware, ADC
+  bits, channels used, record length, trigger settings, trigger counts, input
+  range, DC offset, sampling frequency, calibration flag, connection type, and
+  the HV channels/voltages applied at that point.
+
+### ZIP cache
+
+Downloads are cached at `/data/daq/cache/run_<id>.zip` with a fingerprint
+manifest next to it. The archive is rebuilt automatically when files in the run
+directory change, so resumed or redone runs always download fresh data. Deleting
+a run removes both the data directory and the cache.
+
+## Environment
+
+| Variable | Description |
+|---|---|
+| `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME` | PostgreSQL connection (the DAQ reads run/config rows). |
+| `DATABASE_USER`, `DATABASE_PASSWORD` | Database credentials. |
+| `DAQ_API_KEY` | Required. Requests without a matching `X-DAQ-Key` get `401`. |
+| `DAQ_PORT` | Listen port (default `8001`). |
+| `DAQ_LOG_LEVEL` | Log level (default `INFO`). |
+
+`DAQ_API_KEY` is checked at startup; the service refuses to start without it.
 
 ## Development
 
 ```bash
 uv sync
-uv run fastapi dev --host 0.0.0.0 --port 8001
+uv run uvicorn daq.main:app --host 0.0.0.0 --port 8001 --reload
 ```
 
 ## Production
 
 ```bash
-uv sync
-uv run fastapi run --host 0.0.0.0 --port 8001
+uv sync --no-dev
+uv run uvicorn daq.main:app --host 0.0.0.0 --port 8001
 ```
 
 ## Docker
-
-Multi-stage build with dev/prod profiles:
-
-- **Dev** (`--profile dev`): hot-reload via `--reload`
-- **Prod**: optimized, no reload
 
 ```bash
 docker compose --profile dev up daq-dev
 docker compose --profile prod up daq-prod
 ```
 
-## Configuration
-
-Environment variables (`.env`):
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `DATABASE_URL` | — | PostgreSQL connection string |
-| `DAQ_API_KEY` | — | Shared secret required in `X-DAQ-Key`; startup fails if unset |
-
-The DAQ connects directly to PostgreSQL for read access (run configurations) and status updates.
-
-## CAEN Hardware
-
-Requires `libcaenhvwrapper.so` installed to `/usr/lib64` and `libssl1.1` (Debian bullseye). The `install_CAEN.sh` script handles installation from `CAENHVWrapper-6.6/`.
-
-`LD_LIBRARY_PATH=/usr/lib64` is set in the Docker image so the linker finds the CAEN C library.
-
-### USB access to devices (digitizers & power supplies)
-
-Direct USB connections (desktop digitizers like DT5742/DT5743, USB power supplies) are handled **in user space** via `libusb` by the CAEN libraries. No kernel driver is required.
-
-Inside the container this works through the device mapping declared in `docker-compose.yml`:
-
-```yaml
-daq-dev:
-  devices:
-    - /dev/bus/usb:/dev/bus/usb
-  privileged: true
-```
-
-- `/dev/bus/usb` lets the container enumerate the host USB bus (libusb).
-- `privileged: true` grants the container access to those device nodes.
-
-### CAENUSBdrvB (VME bridges only — host OS)
-
-`CAENUSBdrvB` is a **Linux kernel driver** (DKMS module). It is **only** needed for USB VME bridges (A2818, A3818, V1718) that open kernel-created device nodes (`/dev/a2818_0`, `/dev/a3818_0`, `/dev/usb/v1718_0`).
-
-It **cannot** be built or loaded inside the Docker container: containers share the host kernel, and DKMS requires the exact host kernel headers plus `modprobe` into the host. It is therefore intentionally excluded from `install_CAEN.sh`.
-
-To use a VME bridge, install the driver **on the host OS** once:
-
-```bash
-# On the host machine the VME bridge USB is plugged into
-sudo apt install dkms build-essential linux-headers-$(uname -r)
-cd caen-libs/CAENUSBdrvB-v1.6.2
-sudo ./install.sh          # builds, installs, and loads the module
-ls /dev/a2818_0 /dev/a3818_0 /dev/usb/v1718_0   # device nodes now present
-```
-
-Then expose the resulting device nodes to the container in `docker-compose.yml`:
-
-```yaml
-daq-dev:
-  devices:
-    - /dev/bus/usb:/dev/bus/usb
-    - /dev/a2818_0:/dev/a2818_0
-    - /dev/a3818_0:/dev/a3818_0
-    - /dev/usb:/dev/usb
-  privileged: true
-```
-
-A VME digitizer is then configured with connection type `USB` or `OPTICAL_LINK` plus its `vme_base_address` in the hardware page.
-
-> Note: PCIe VME bridges (A5818) require PCI passthrough and are not covered by the USB setup above.
-
-## Data Storage
-
-All data written to `/data/daq/raw/run_{run_id}/`:
-
-- `point_{n}_{timestamp}.csv` — one CSV per voltage point
-- `configuration.json` — run parameters
-- `daq.log` — timestamped FSM events (append-mode, survives restarts)
+Compose mounts `./daq-data` at `/data/daq/` and binds the port to
+`DAQ_BIND_ADDR` (default `127.0.0.1`).
