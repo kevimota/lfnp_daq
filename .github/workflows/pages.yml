@@ -6,6 +6,11 @@ on:
     paths:
       - 'frontend/src/lib/content/guide/**'
       - 'frontend/static/help-assets/**'
+      - 'frontend/static/fonts/**'
+      - 'frontend/src/lib/assets/favicon.svg'
+      - 'backend/README.md'
+      - 'daq/README.md'
+      - 'frontend/README.md'
       - 'docs/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
@@ -26,7 +31,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # One source of truth: the app's guide pages are copied into the site with
       # the front matter Jekyll needs. The copy is generated, never committed.
@@ -51,13 +56,31 @@ jobs:
             cp -r frontend/static/help-assets/. docs/help-assets/
           fi
 
-      - uses: actions/configure-pages@v5
+          # Module READMEs become appendix pages so they stay inside the site.
+          mkdir -p docs/modules
+          for module in backend daq frontend; do
+            title=$(grep -m1 '^# ' "$module/README.md" | sed 's/^# //')
+            {
+              echo '---'
+              echo "title: \"$title\""
+              echo '---'
+              cat "$module/README.md"
+              printf '\n\n---\n\n[← Back to the guide](../guide/)\n'
+            } > "docs/modules/$module.md"
+          done
+
+          # The site reuses the app's fonts and logo.
+          mkdir -p docs/assets/fonts
+          cp frontend/static/fonts/*.ttf docs/assets/fonts/
+          cp frontend/src/lib/assets/favicon.svg docs/assets/favicon.svg
+
+      - uses: actions/configure-pages@v6
       - uses: actions/jekyll-build-pages@v1
         with:
           source: ./docs
           destination: ./_site
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: ./_site
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

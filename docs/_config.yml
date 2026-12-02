@@ -1,6 +1,5 @@
 title: LFNP DAQ
 description: Documentation for the LFNP data acquisition system
-theme: jekyll-theme-minimal
 markdown: kramdown
 kramdown:
   input: GFM
@@ -9,3 +8,8 @@ plugins:
 relative_links:
   enabled: true
   collections: false
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default
