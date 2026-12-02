@@ -71,7 +71,7 @@ body {
 }
 
 a {
-  color: var(--accent);
+  color: var(--base-content);
   text-decoration: none;
 }
 
@@ -156,6 +156,25 @@ img {
   border-left-color: var(--primary);
   background: var(--base-300);
   color: var(--base-content);
+}
+
+.menu-section h6 {
+  margin: 1.25rem 0 0.25rem 0.8rem;
+  color: rgb(241 245 249 / 45%);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.menu-section:first-child h6 {
+  margin-top: 0;
+}
+
+.menu-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
 }
 
 .main {
@@ -324,17 +343,21 @@ img {
   }
 
   .menu {
+    gap: 1rem;
+  }
+
+  .menu-items {
     flex-direction: row;
     flex-wrap: wrap;
     gap: 0.25rem;
   }
 
-  .menu a {
+  .menu-items a {
     border-bottom: 2px solid transparent;
     border-left: 0;
   }
 
-  .menu a.active {
+  .menu-items a.active {
     border-bottom-color: var(--primary);
     border-left-color: transparent;
   }

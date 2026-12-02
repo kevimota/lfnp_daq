@@ -19,14 +19,29 @@
     <div class="shell">
       <aside class="sidebar">
         <nav class="menu">
-          <a class="{% if page.url == '/guide/' %}active{% endif %}" href="{{ '/guide/' | relative_url }}">Start here</a>
-          <a class="{% if page.url == '/guide/overview.html' %}active{% endif %}" href="{{ '/guide/overview.html' | relative_url }}">Overview</a>
-          <a class="{% if page.url == '/guide/scans.html' %}active{% endif %}" href="{{ '/guide/scans.html' | relative_url }}">Scans</a>
-          <a class="{% if page.url == '/guide/scan-detail.html' %}active{% endif %}" href="{{ '/guide/scan-detail.html' | relative_url }}">Scan detail</a>
-          <a class="{% if page.url == '/guide/hardware.html' %}active{% endif %}" href="{{ '/guide/hardware.html' | relative_url }}">Hardware</a>
-          <a class="{% if page.url == '/guide/sensors.html' %}active{% endif %}" href="{{ '/guide/sensors.html' | relative_url }}">Sensors</a>
-          <a class="{% if page.url == '/guide/administration.html' %}active{% endif %}" href="{{ '/guide/administration.html' | relative_url }}">Administration</a>
-          <a class="{% if page.url == '/guide/reference.html' %}active{% endif %}" href="{{ '/guide/reference.html' | relative_url }}">Reference</a>
+          <section class="menu-section">
+            <h6>User Guide</h6>
+            <div class="menu-items">
+              <a class="{% if page.url == '/' %}active{% endif %}" href="{{ '/' | relative_url }}">Home</a>
+              <a class="{% if page.url == '/guide/' %}active{% endif %}" href="{{ '/guide/' | relative_url }}">Start here</a>
+              <a class="{% if page.url == '/guide/overview.html' %}active{% endif %}" href="{{ '/guide/overview.html' | relative_url }}">Overview</a>
+              <a class="{% if page.url == '/guide/scans.html' %}active{% endif %}" href="{{ '/guide/scans.html' | relative_url }}">Scans</a>
+              <a class="{% if page.url == '/guide/scan-detail.html' %}active{% endif %}" href="{{ '/guide/scan-detail.html' | relative_url }}">Scan detail</a>
+              <a class="{% if page.url == '/guide/hardware.html' %}active{% endif %}" href="{{ '/guide/hardware.html' | relative_url }}">Hardware</a>
+              <a class="{% if page.url == '/guide/sensors.html' %}active{% endif %}" href="{{ '/guide/sensors.html' | relative_url }}">Sensors</a>
+              <a class="{% if page.url == '/guide/administration.html' %}active{% endif %}" href="{{ '/guide/administration.html' | relative_url }}">Administration</a>
+              <a class="{% if page.url == '/guide/reference.html' %}active{% endif %}" href="{{ '/guide/reference.html' | relative_url }}">Reference</a>
+            </div>
+          </section>
+
+          <section class="menu-section">
+            <h6>Module Reference</h6>
+            <div class="menu-items">
+              <a class="{% if page.url == '/modules/backend.html' %}active{% endif %}" href="{{ '/modules/backend.html' | relative_url }}">Backend</a>
+              <a class="{% if page.url == '/modules/daq.html' %}active{% endif %}" href="{{ '/modules/daq.html' | relative_url }}">DAQ</a>
+              <a class="{% if page.url == '/modules/frontend.html' %}active{% endif %}" href="{{ '/modules/frontend.html' | relative_url }}">Frontend</a>
+            </div>
+          </section>
         </nav>
       </aside>
 
