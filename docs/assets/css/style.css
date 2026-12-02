@@ -1,0 +1,351 @@
+/* Same design tokens and font as the Svelte app (frontend/src/app.css). */
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+  src: url('../fonts/space-grotesk-300.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/space-grotesk-400.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../fonts/space-grotesk-500.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../fonts/space-grotesk-600.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('../fonts/space-grotesk-700.ttf') format('truetype');
+}
+
+:root {
+  --base-100: #10141a;
+  --base-200: #181c22;
+  --base-300: #262a31;
+  --base-content: #f1f5f9;
+  --primary: #3167ff;
+  --accent: #38bdf8;
+  --neutral: #1f2937;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 18px;
+}
+
+body {
+  margin: 0;
+  background: var(--base-100);
+  color: var(--base-content);
+  font-family: 'Space Grotesk', sans-serif;
+  letter-spacing: -0.04em;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--primary);
+  color: #fff;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Navbar */
+.navbar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  height: 5rem;
+  padding: 0 1.25rem;
+  background: var(--base-300);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  color: var(--base-content);
+  font-size: 1.25rem;
+}
+
+.brand:hover {
+  text-decoration: none;
+}
+
+.brand img {
+  width: 4rem;
+  height: 4rem;
+  object-fit: contain;
+}
+
+/* Shell */
+.shell {
+  display: grid;
+  grid-template-columns: 13rem minmax(0, 1fr);
+  gap: 2rem;
+  max-width: 76rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+.sidebar {
+  position: sticky;
+  top: 1.5rem;
+  align-self: start;
+}
+
+.menu {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.menu a {
+  padding: 0.5rem 0.8rem;
+  border-left: 2px solid transparent;
+  color: rgb(241 245 249 / 75%);
+  font-size: 0.95rem;
+}
+
+.menu a:hover {
+  background: var(--base-200);
+  color: var(--base-content);
+  text-decoration: none;
+}
+
+.menu a.active {
+  border-left-color: var(--primary);
+  background: var(--base-300);
+  color: var(--base-content);
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: calc(100vh - 8rem);
+}
+
+.content {
+  flex: 1;
+}
+
+.footer {
+  margin-top: 3rem;
+  padding: 1rem 1.25rem;
+  background: var(--base-300);
+  color: rgb(241 245 249 / 70%);
+  font-size: 0.85rem;
+}
+
+/* Content */
+.content h1 {
+  width: fit-content;
+  margin: 0 0 2rem;
+  padding: 0.5rem;
+  background: var(--neutral);
+  font-size: 2.25rem;
+  font-weight: 700;
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+
+.content h2 {
+  margin: 2.5rem 0 1rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--base-300);
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.content h3 {
+  margin: 1.75rem 0 0.75rem;
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.content h4 {
+  margin: 1.5rem 0 0.5rem;
+  color: rgb(241 245 249 / 70%);
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.content p,
+.content ul,
+.content ol,
+.content table {
+  margin: 1rem 0;
+}
+
+.content p,
+.content li {
+  line-height: 1.7;
+}
+
+.content ul,
+.content ol {
+  padding-left: 1.4rem;
+}
+
+.content li {
+  margin: 0.3rem 0;
+}
+
+.content li::marker {
+  color: var(--primary);
+}
+
+.content strong {
+  color: #fff;
+}
+
+.content hr {
+  margin: 2.5rem 0;
+  border: 0;
+  border-top: 1px solid var(--base-300);
+}
+
+.content blockquote {
+  margin: 1.5rem 0;
+  padding: 0.9rem 1.1rem;
+  border-left: 3px solid var(--primary);
+  background: var(--base-200);
+}
+
+.content blockquote p {
+  margin: 0.25rem 0;
+}
+
+.content code {
+  padding: 0.1rem 0.35rem;
+  background: var(--base-300);
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+}
+
+.content pre {
+  margin: 1.5rem 0;
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+  background: var(--base-300);
+}
+
+.content pre code {
+  padding: 0;
+  background: none;
+  color: var(--base-content);
+  font-size: 0.8rem;
+  line-height: 1.55;
+}
+
+.content table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.content th {
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid var(--base-300);
+  background: var(--base-200);
+  font-weight: 600;
+  text-align: left;
+}
+
+.content td {
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid var(--base-300);
+  vertical-align: top;
+}
+
+.content tr:hover td {
+  background: rgb(38 42 49 / 40%);
+}
+
+.content img {
+  display: block;
+  margin: 2rem auto;
+  border: 1px solid var(--base-300);
+  background: var(--base-200);
+}
+
+@media (max-width: 900px) {
+  .shell {
+    display: block;
+    padding: 1rem;
+  }
+
+  .sidebar {
+    position: static;
+    margin-bottom: 1.5rem;
+  }
+
+  .menu {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  .menu a {
+    border-bottom: 2px solid transparent;
+    border-left: 0;
+  }
+
+  .menu a.active {
+    border-bottom-color: var(--primary);
+    border-left-color: transparent;
+  }
+
+  .content h1 {
+    font-size: 1.75rem;
+  }
+}
+
+@media (max-width: 700px) {
+  .content table {
+    font-size: 0.8rem;
+  }
+}

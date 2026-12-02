@@ -19,6 +19,16 @@
         return `<h${depth} id="${id}">${html}</h${depth}>`;
       },
       link({ href, title, tokens }: Tokens.Link) {
+        // Module READMEs are published as pages on the docs site but not bundled
+        // in the app, so keep sending readers to GitHub.
+        const module = href.match(/^(?:\.\.\/)?modules\/([a-z0-9-]+)\.md(#.*)?$/i);
+        if (module) {
+          const [, name, hash = ''] = module;
+          const target = `https://github.com/kevimota/lfnp_daq/blob/main/${name}/README.md${hash}`;
+          const titleAttr = title ? ` title="${title}"` : '';
+          return `<a href="${target}"${titleAttr} target="_blank" rel="noopener">${this.parser.parseInline(tokens)}</a>`;
+        }
+
         const match = href.match(/^(?:\.\/)?([a-z0-9-]+)\.md(#.*)?$/i);
         if (!match) return false;
 
