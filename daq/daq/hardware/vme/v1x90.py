@@ -17,6 +17,8 @@ from .decode import (
     V1X90_RESOLUTIONS,
     V1X90_TDCS,
     V1X90_VERS,
+    EdgeMode,
+    Resolution,
     TDCEvent,
     decode_tdc,
     validate_tdc_config,
@@ -308,25 +310,36 @@ class V1x90Driver:
     def read_trigger_configuration(self) -> list[int]:
         return self.read_opcode(OP_READ_TRG_CONF, 5)
 
-    def set_edge_detection(self, mode: str) -> None:
-        if mode not in V1X90_EDGE_MODES:
-            raise ValueError(f"edge_mode must be one of {sorted(V1X90_EDGE_MODES)}")
-        self.write_opcode(OP_SET_DETECTION, [V1X90_EDGE_MODES[mode]])
-        self.pair_mode = mode == "pair"
+    def set_edge_detection(self, mode: EdgeMode) -> None:
+        """Set edge detection mode (pair, trailing, leading, or both)."""
+        if mode not in EdgeMode:
+            raise ValueError(f"Invalid edge mode: {mode}. Must be one of {list(EdgeMode)}")
+        self.write_opcode(OP_SET_DETECTION, [EdgeMode[mode].value])
+        self.pair_mode = (mode == EdgeMode.PAIR)
 
-    def set_resolution(self, ps: int) -> None:
+    def set_resolution(self, ps: int | Resolution) -> None:
+        """Set TDC resolution in ps (25/100/200/800 for V1190, 25/100/200/800 for V1290)."""
+        if isinstance(ps, Resolution):
+            ps_val = ps.value
+            ps_name = ps.name
+        else:
+            ps_val = ps
+            ps_name = str(ps)
+
         self.require_model()
-        if ps not in V1X90_RESOLUTIONS[self.model]:
+        if ps_val not in V1X90_RESOLUTIONS.get(self.model, []):
             raise ValueError(
-                f"{ps} ps not supported for {self.model}: {V1X90_RESOLUTIONS[self.model]}"
+                f"{ps_name} (ps={ps_val}) not supported for {self.model}: "
+                f"{V1X90_RESOLUTIONS[self.model]}"
             )
+
         if self.pair_mode:
             # pair mode: leading-time resolution in bits [2:0], width in [11:8]
-            code = _PAIR_CODE[ps]
+            code = _PAIR_CODE[ps_val]
             self.write_opcode(OP_SET_PAIR_RES, [code | (code << 8)])
         else:
-            self.write_opcode(OP_SET_LSB, [_LSB_CODE[ps]])
-        self.resolution_ps = ps
+            self.write_opcode(OP_SET_LSB, [_LSB_CODE[ps_val]])
+        self.resolution_ps = ps_val
 
     def set_dead_time(self, ns: int) -> None:
         codes = {5: 0, 10: 1, 30: 2, 100: 3}
@@ -422,7 +435,11 @@ class V1x90Driver:
 
         self.software_clear()
         self.set_acquisition_mode("trigger_matching" if cfg.get("trigger_matching", True) else "continuous")
-        self.set_edge_detection(cfg.get("edge_mode", "both"))
+
+        edge_mode = cfg.get("edge_mode", "both")
+        if isinstance(edge_mode, str):
+            edge_mode = EdgeMode[edge_mode]
+        self.set_edge_detection(edge_mode)
         self.set_resolution(cfg.get("resolution_ps", 100))
         if cfg.get("dead_time_ns") is not None:
             self.set_dead_time(cfg["dead_time_ns"])

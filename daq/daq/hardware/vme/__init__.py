@@ -10,6 +10,7 @@ from .decode import (
     validate_tdc_config,
     validate_v965_config,
 )
+
 from .v1718 import V1718Bridge
 from .v965 import V965Driver
 from .v1x90 import V1190Driver, V1290Driver
@@ -19,6 +20,8 @@ __all__ = [
     "V965Driver",
     "V1190Driver",
     "V1290Driver",
+    "Resolution",
+    "EdgeMode",
     "V965Event",
     "V965Hit",
     "TDCEvent",
