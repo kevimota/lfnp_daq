@@ -314,7 +314,7 @@ class V1x90Driver:
         """Set edge detection mode (pair, trailing, leading, or both)."""
         if mode not in EdgeMode:
             raise ValueError(f"Invalid edge mode: {mode}. Must be one of {list(EdgeMode)}")
-        self.write_opcode(OP_SET_DETECTION, [EdgeMode[mode].value])
+        self.write_opcode(OP_SET_DETECTION, [mode.value])
         self.pair_mode = (mode == EdgeMode.PAIR)
 
     def set_resolution(self, ps: int | Resolution) -> None:

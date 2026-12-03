@@ -3,6 +3,8 @@
 from .decode import (
     TDCEvent,
     TDCHit,
+    EdgeMode,
+    Resolution,
     V965Event,
     V965Hit,
     decode_tdc,
