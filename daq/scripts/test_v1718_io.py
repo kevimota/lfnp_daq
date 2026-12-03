@@ -74,15 +74,9 @@ def test_config(bridge: V1718Bridge) -> bool:
 
 
 def route_pulser_a(bridge: V1718Bridge) -> None:
-    """Send Pulser A to O0, falling back to the output mux registers."""
-    try:
-        bridge.configure_output(OutputSelect.O0, source=IOSources.PULSER_V3718A)
-    except Exception as e:
-        # IOSources.PULSER_V3718A is documented for V3718; on V1718 write the
-        # mux directly (0x12 clears, 0x0C sets, 2-bit source field per output).
-        _LOG.warning("configure_output rejected (%s); writing output mux", e)
-        bridge.write_register(0x12, 0x0003)  # clear O0 source
-        bridge.write_register(0x0C, 0x0002)  # O0 = Pulser A
+    """Send Pulser A to O0."""
+    # On the V1718, MISC_SIGNALS selects the pulser mux source (Table 4.1).
+    bridge.configure_output(OutputSelect.O0, source=IOSources.MISC_SIGNALS)
     _LOG.info("O0: %s", bridge.get_output_conf(OutputSelect.O0))
 
 
