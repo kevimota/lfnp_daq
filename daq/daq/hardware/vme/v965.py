@@ -157,6 +157,8 @@ class V965Driver:
 
     def clear_data(self) -> None:
         self.bridge.write16(self._addr(_BIT_SET_2), 1 << _MODE_CLEAR_DATA)
+        # CLEAR DATA holds the data reset until released via Bit Clear 2.
+        self.bridge.write16(self._addr(_BIT_CLEAR_2), 1 << _MODE_CLEAR_DATA)
         self.bridge.write16(self._addr(_EVENT_COUNTER_RESET), 0)
 
     def trigger(self) -> None:

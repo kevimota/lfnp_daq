@@ -64,6 +64,18 @@ class V965DriverTests(unittest.TestCase):
                               "iped": 180})
         self.assertFalse(bridge.writes)
 
+    def test_clear_data_releases_reset(self):
+        bridge = v965_bridge(0x2)
+        driver = V965Driver(bridge, 0xEE000000)
+        driver.identify()
+        bridge.writes.clear()
+        driver.clear_data()
+        self.assertEqual(bridge.writes, [
+            (0x1032, 1 << 2),  # assert CLEAR DATA
+            (0x1034, 1 << 2),  # release it again
+            (0x1040, 0),       # event counter reset
+        ])
+
 
 class V1x90DriverTests(unittest.TestCase):
     def test_probe_variant(self):
