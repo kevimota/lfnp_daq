@@ -19,14 +19,68 @@ V1X90_RESOLUTIONS = {
 }
 V1X90_EDGE_MODES = {"pair": 0, "trailing": 1, "leading": 2, "both": 3}
 
+#: Opcode fields for the resolution enums. The same ps value can map to a
+#: different code depending on the field (pair leading vs pair width).
+LSB_CODE = {25: 3, 100: 2, 200: 1, 800: 0}
+PAIR_LEADING_CODE = {100: 0, 200: 1, 400: 2, 800: 3,
+                     1600: 4, 3120: 5, 6250: 6, 12500: 7}
+PAIR_WIDTH_CODE = {
+    100: 0, 200: 1, 400: 2, 800: 3, 1600: 4, 3200: 5, 6250: 6, 12500: 7,
+    25000: 8, 50000: 9, 100000: 10, 200000: 11, 400000: 12, 800000: 13,
+}
+
 
 class Resolution(Enum):
-    """TDC resolution in ps (12-bit clock cycle word, 25 ns base)."""
+    """Read resolution / leading-trailing LSB (opcode 24xx), in ps."""
 
+    T25 = 25
     T100 = 100
     T200 = 200
     T800 = 800
-    T25 = 25
+
+    @property
+    def code(self) -> int:
+        return LSB_CODE[self.value]
+
+
+class PairLeadingResolution(Enum):
+    """Pair-mode leading-edge arrival-time resolution (25xx bits [0:2]), ps."""
+
+    T100 = 100
+    T200 = 200
+    T400 = 400
+    T800 = 800
+    T1600 = 1600
+    T3120 = 3120
+    T6250 = 6250
+    T12500 = 12500
+
+    @property
+    def code(self) -> int:
+        return PAIR_LEADING_CODE[self.value]
+
+
+class PairWidthResolution(Enum):
+    """Pair-mode pulse-width resolution (25xx bits [8:11]), ps."""
+
+    T100 = 100
+    T200 = 200
+    T400 = 400
+    T800 = 800
+    T1600 = 1600
+    T3200 = 3200
+    T6250 = 6250
+    T12500 = 12500
+    T25000 = 25000
+    T50000 = 50000
+    T100000 = 100000
+    T200000 = 200000
+    T400000 = 400000
+    T800000 = 800000
+
+    @property
+    def code(self) -> int:
+        return PAIR_WIDTH_CODE[self.value]
 
 
 class EdgeMode(Enum):
@@ -73,10 +127,14 @@ class V965Event:
 @dataclass(frozen=True)
 class TDCHit:
     channel: int
-    measurement: int
+    #: Measurement converted to picoseconds.
+    time_ps: int
+    #: Raw measurement counts (leading time in pair mode, bits [11:0]).
+    raw_measurement: int
     trailing: bool = False
-    #: Pulse width in pair mode (measurement then holds the leading time).
-    width: int | None = None
+    #: Pulse width in pair mode, converted to picoseconds (bits [18:12]).
+    width_ps: int | None = None
+    raw_width: int | None = None
     tdc: int | None = None
     event_id: int | None = None
     bunch_id: int | None = None
@@ -95,8 +153,10 @@ class TDCEvent:
     counter: int | None
     hits: tuple[TDCHit, ...]
     errors: tuple[TDCError, ...] = ()
-    #: 32-bit @ 25 ns, reconstructed from the ETTT word + Global Trailer.
-    trigger_time_tag: int | None = None
+    #: Assembled 32-bit ETTT in 25 ns units (firmware >= 0.7).
+    trigger_time_tag_raw: int | None = None
+    #: Same value converted to picoseconds.
+    trigger_time_tag_ps: int | None = None
     status: int = 0
     word_count: int | None = None
 
@@ -139,22 +199,28 @@ def decode_tdc(
     words: Sequence[int],
     *,
     board: str,
-    resolution_ps: int,
+    resolution: Resolution,
     mode: str = "trigger_matching",
-    pair_mode: bool = False,
+    pair_leading: PairLeadingResolution | None = None,
+    pair_width: PairWidthResolution | None = None,
 ) -> list[TDCEvent]:
     """Decode V1190/V1290 32-bit output words.
 
-    In trigger matching mode events are delimited by Global Header/Trailer.
-    In continuous storage mode hits are returned as a single unframed event
-    (``geo`` and ``counter`` are None). ``pair_mode`` selects the width +
-    leading-time layout of the measurement word.
+    Hits carry both picoseconds and raw counts. In trigger matching mode
+    events are delimited by Global Header/Trailer; in continuous storage mode
+    hits form a single unframed event. Passing ``pair_leading``/``pair_width``
+    selects the pair layout: width in bits [18:12], leading time in [11:0].
     """
+    if (pair_leading is None) != (pair_width is None):
+        raise ValueError("pair_leading and pair_width must be given together")
+    if not isinstance(resolution, Resolution):
+        resolution = Resolution(resolution)
     is_v1290 = board.startswith("V1290")
     channel_shift = 21 if is_v1290 else 19
     channel_mask = 0x1F if is_v1290 else 0x7F
     if is_v1290:
-        meas_mask = 0x1FFFFF if resolution_ps == 25 else (0x1FFFF if resolution_ps == 800 else 0x7FFFF)
+        meas_mask = 0x1FFFFF if resolution is Resolution.T25 else (
+            0x1FFFF if resolution is Resolution.T800 else 0x7FFFF)
     else:
         meas_mask = 0x7FFFF
 
@@ -170,16 +236,17 @@ def decode_tdc(
     pending_bunch_id: int | None = None
 
     def finish():
-        tag = None
+        raw_tag = None
         if ettt_word is not None:
-            tag = (ettt_word & 0x07FFFFFF) * 32 + (trailer_lsb & 0x1F)
+            raw_tag = (ettt_word & 0x07FFFFFF) * 32 + (trailer_lsb & 0x1F)
         events.append(
             TDCEvent(
                 geo=geo,
                 counter=counter,
                 hits=tuple(hits),
                 errors=tuple(errors),
-                trigger_time_tag=tag,
+                trigger_time_tag_raw=raw_tag,
+                trigger_time_tag_ps=None if raw_tag is None else raw_tag * 25_000,
                 status=status,
                 word_count=word_count,
             )
@@ -209,16 +276,37 @@ def decode_tdc(
             if subtype == 0:  # measurement
                 trailing = bool((w >> 26) & 1)
                 channel = (w >> channel_shift) & channel_mask
-                if pair_mode:
-                    # width [18:12], leading time [11:0]
+                if pair_leading is not None:
+                    # width [18:12] (7 bits), leading time [11:0] (12 bits).
+                    # shortcut: pair at 800 ps keeps this 19-bit split; verify
+                    # against a known pulse before trusting it on hardware.
+                    raw_leading = w & 0xFFF
+                    raw_width = (w >> 12) & 0x7F
                     hits.append(
-                        TDCHit(channel, w & 0xFFF, trailing, (w >> 12) & 0x7F,
-                               pending_tdc, pending_event_id, pending_bunch_id)
+                        TDCHit(
+                            channel=channel,
+                            time_ps=raw_leading * pair_leading.value,
+                            raw_measurement=raw_leading,
+                            trailing=trailing,
+                            width_ps=raw_width * pair_width.value,
+                            raw_width=raw_width,
+                            tdc=pending_tdc,
+                            event_id=pending_event_id,
+                            bunch_id=pending_bunch_id,
+                        )
                     )
                 else:
+                    raw = w & meas_mask
                     hits.append(
-                        TDCHit(channel, w & meas_mask, trailing, None,
-                               pending_tdc, pending_event_id, pending_bunch_id)
+                        TDCHit(
+                            channel=channel,
+                            time_ps=raw * resolution.value,
+                            raw_measurement=raw,
+                            trailing=trailing,
+                            tdc=pending_tdc,
+                            event_id=pending_event_id,
+                            bunch_id=pending_bunch_id,
+                        )
                     )
             elif subtype == 1:  # TDC header: applies to the following hits
                 pending_tdc = (w >> 24) & 0x3
@@ -283,12 +371,11 @@ def validate_tdc_config(cfg: dict, model: str) -> list[str]:
     n_ch = V1X90_CHANNELS.get(model)
     if n_ch is None:
         return [f"unknown TDC variant {model!r}"]
-    res = cfg.get("resolution_ps", 100)
-    if isinstance(res, Resolution):
-        res = res.value
-    if res not in V1X90_RESOLUTIONS[model]:
+    res = cfg.get("resolution_ps", Resolution.T100)
+    res_ps = res.value if isinstance(res, Resolution) else int(res)
+    if res_ps not in V1X90_RESOLUTIONS[model]:
         errors.append(
-            f"resolution_ps {res} not supported for {model}: "
+            f"resolution_ps {res_ps} not supported for {model}: "
             f"{list(V1X90_RESOLUTIONS[model])}"
         )
     edge = cfg.get("edge_mode", "both")
@@ -296,8 +383,20 @@ def validate_tdc_config(cfg: dict, model: str) -> list[str]:
         edge = edge.name.lower()
     if edge not in V1X90_EDGE_MODES:
         errors.append(f"edge_mode must be one of {sorted(V1X90_EDGE_MODES)}")
-    elif edge == "pair" and model.startswith("V1290") and res == 25:
-        errors.append("pair mode is not available at 25 ps resolution on V1290")
+    elif edge == "pair":
+        if model.startswith("V1290") and res_ps == 25:
+            errors.append("pair mode is not available at 25 ps resolution on V1290")
+        for key, enum in (("pair_leading_resolution_ps", PairLeadingResolution),
+                          ("pair_width_resolution_ps", PairWidthResolution)):
+            value = cfg.get(key)
+            if value is None:
+                errors.append(f"{key} is required in pair mode")
+                continue
+            ps = value.value if isinstance(value, enum) else int(value)
+            if ps not in {m.value for m in enum}:
+                errors.append(
+                    f"{key} {ps} not supported: {[m.value for m in enum]}"
+                )
     if cfg.get("trigger_matching", True):
         width = cfg.get("window_width_ns", 500)
         offset = cfg.get("window_offset_ns", -1000)

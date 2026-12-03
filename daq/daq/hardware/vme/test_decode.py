@@ -7,6 +7,9 @@ No hardware is needed.
 import unittest
 
 from .decode import (
+    PairLeadingResolution,
+    PairWidthResolution,
+    Resolution,
     decode_tdc,
     decode_v965,
     v965_threshold_offset,
@@ -99,32 +102,58 @@ class TDCDecodeTests(unittest.TestCase):
             tdc_ettt(0x1234567),
             tdc_trailer(2, 6, 3),
         ]
-        (event,) = decode_tdc(words, board="V1190A", resolution_ps=100)
+        (event,) = decode_tdc(words, board="V1190A", resolution=Resolution.T100)
         self.assertEqual((event.geo, event.counter, event.status, event.word_count), (3, 7, 2, 6))
-        self.assertEqual([(h.channel, h.measurement, h.trailing) for h in event.hits],
+        self.assertEqual([(h.channel, h.raw_measurement, h.trailing) for h in event.hits],
                          [(60, 12345, False), (61, 55, True)])
+        self.assertEqual([h.time_ps for h in event.hits], [12345 * 100, 55 * 100])
         self.assertEqual(event.hits[0].tdc, 1)
         self.assertEqual(event.hits[0].event_id, 10)
         self.assertEqual(event.hits[0].bunch_id, 20)
-        self.assertEqual(event.trigger_time_tag, 0x1234567 * 32 + 3)
+        tag_raw = 0x1234567 * 32 + 3
+        self.assertEqual(event.trigger_time_tag_raw, tag_raw)
+        self.assertEqual(event.trigger_time_tag_ps, tag_raw * 25_000)
 
     def test_v1290_25ps_channel_and_measurement_bits(self):
         word = tdc_measurement(31, 0x1ABCDE, board="V1290A")
-        (event,) = decode_tdc([word], board="V1290A", resolution_ps=25, mode="continuous")
+        (event,) = decode_tdc([word], board="V1290A", resolution=Resolution.T25,
+                              mode="continuous")
         self.assertEqual(event.hits[0].channel, 31)
-        self.assertEqual(event.hits[0].measurement, 0x1ABCDE)
+        self.assertEqual(event.hits[0].raw_measurement, 0x1ABCDE)
+        self.assertEqual(event.hits[0].time_ps, 0x1ABCDE * 25)
 
     def test_pair_mode_layout(self):
         word = tdc_measurement(5, 0xABC, board="V1190", width=0x21)
-        (event,) = decode_tdc([word], board="V1190B", resolution_ps=200,
-                              mode="continuous", pair_mode=True)
-        self.assertEqual((event.hits[0].measurement, event.hits[0].width), (0xABC, 0x21))
+        (event,) = decode_tdc([word], board="V1190B", resolution=Resolution.T100,
+                              mode="continuous",
+                              pair_leading=PairLeadingResolution.T200,
+                              pair_width=PairWidthResolution.T100)
+        hit = event.hits[0]
+        self.assertEqual((hit.raw_measurement, hit.raw_width), (0xABC, 0x21))
+        self.assertEqual((hit.time_ps, hit.width_ps), (0xABC * 200, 0x21 * 100))
 
     def test_config_validation(self):
         self.assertEqual(validate_tdc_config({}, "V1190A"), [])
         self.assertTrue(validate_tdc_config({"resolution_ps": 25}, "V1190A"))
         self.assertTrue(validate_tdc_config({"edge_mode": "pair", "resolution_ps": 25}, "V1290A"))
         self.assertTrue(validate_tdc_config({"enabled_channels": [32]}, "V1290A"))
+        # Pair mode requires both pair resolutions.
+        errors = validate_tdc_config({"edge_mode": "pair", "resolution_ps": 100}, "V1190A")
+        self.assertTrue(any("pair_leading_resolution_ps" in e for e in errors))
+        self.assertTrue(any("pair_width_resolution_ps" in e for e in errors))
+        # Valid pair config, including 400 ps leading (pair-only) and 800 ps read.
+        self.assertEqual(validate_tdc_config({
+            "edge_mode": "pair",
+            "resolution_ps": 800,
+            "pair_leading_resolution_ps": PairLeadingResolution.T400,
+            "pair_width_resolution_ps": PairWidthResolution.T800,
+        }, "V1290A"), [])
+        self.assertTrue(validate_tdc_config({
+            "edge_mode": "pair",
+            "resolution_ps": 100,
+            "pair_leading_resolution_ps": 300,
+            "pair_width_resolution_ps": 100,
+        }, "V1190A"))
         # Default window (-1000 ns offset, 500 ns width) must pass.
         self.assertEqual(validate_tdc_config(
             {"window_width_ns": 500, "window_offset_ns": -1000}, "V1190A"

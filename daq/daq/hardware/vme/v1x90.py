@@ -18,6 +18,8 @@ from .decode import (
     V1X90_TDCS,
     V1X90_VERS,
     EdgeMode,
+    PairLeadingResolution,
+    PairWidthResolution,
     Resolution,
     TDCEvent,
     decode_tdc,
@@ -119,8 +121,7 @@ _ROM_SERIAL = (0x4080, 0x4084)
 _MICRO_TIMEOUT_S = 2.0
 
 # OP_SET_LSB operands: 00=800 ps, 01=200 ps, 10=100 ps, 11=25 ps (V1290).
-_LSB_CODE = {800: 0, 200: 1, 100: 2, 25: 3}
-_PAIR_CODE = {100: 0, 200: 1, 400: 2, 800: 3}
+# Pair-mode codes live in decode.py next to the resolution enums.
 
 
 def _ns_to_12bit(ns: float) -> int:
@@ -148,9 +149,11 @@ class V1x90Driver:
         self.model = model or self.model
         self.n_channels = V1X90_CHANNELS.get(self.model)
         self.n_tdcs = V1X90_TDCS.get(self.model)
-        self.resolution_ps = 100
+        self.resolution = Resolution.T100
         self.mode = "trigger_matching"
         self.pair_mode = False
+        self.pair_leading: PairLeadingResolution | None = None
+        self.pair_width: PairWidthResolution | None = None
 
     def _addr(self, offset: int) -> int:
         return self.base + offset
@@ -316,30 +319,43 @@ class V1x90Driver:
             raise ValueError(f"Invalid edge mode: {mode}. Must be one of {list(EdgeMode)}")
         self.write_opcode(OP_SET_DETECTION, [mode.value])
         self.pair_mode = (mode == EdgeMode.PAIR)
+        if not self.pair_mode:
+            self.pair_leading = self.pair_width = None
 
     def set_resolution(self, ps: int | Resolution) -> None:
-        """Set TDC resolution in ps (25/100/200/800 for V1190, 25/100/200/800 for V1290)."""
-        if isinstance(ps, Resolution):
-            ps_val = ps.value
-            ps_name = ps.name
-        else:
-            ps_val = ps
-            ps_name = str(ps)
-
-        self.require_model()
-        if ps_val not in V1X90_RESOLUTIONS.get(self.model, []):
+        """Set the read resolution / leading-trailing LSB (opcode 24xx)."""
+        try:
+            res = ps if isinstance(ps, Resolution) else Resolution(ps)
+        except ValueError:
             raise ValueError(
-                f"{ps_name} (ps={ps_val}) not supported for {self.model}: "
+                f"resolution {ps} ps is not valid; choose from "
+                f"{[r.value for r in Resolution]}"
+            ) from None
+        self.require_model()
+        if res.value not in V1X90_RESOLUTIONS[self.model]:
+            raise ValueError(
+                f"{res.name} (ps={res.value}) not supported for {self.model}: "
                 f"{V1X90_RESOLUTIONS[self.model]}"
             )
+        self.write_opcode(OP_SET_LSB, [res.code])
+        self.resolution = res
 
-        if self.pair_mode:
-            # pair mode: leading-time resolution in bits [2:0], width in [11:8]
-            code = _PAIR_CODE[ps_val]
-            self.write_opcode(OP_SET_PAIR_RES, [code | (code << 8)])
-        else:
-            self.write_opcode(OP_SET_LSB, [_LSB_CODE[ps_val]])
-        self.resolution_ps = ps_val
+    def set_pair_resolution(
+        self,
+        leading: int | PairLeadingResolution,
+        width: int | PairWidthResolution,
+    ) -> None:
+        """Set pair-mode leading-time and width resolutions (opcode 25xx)."""
+        if not self.pair_mode:
+            raise ValueError("pair resolutions require pair edge mode")
+        lead = (leading if isinstance(leading, PairLeadingResolution)
+                else PairLeadingResolution(leading))
+        wid = (width if isinstance(width, PairWidthResolution)
+               else PairWidthResolution(width))
+        # leading time in bits [2:0], pulse width in bits [11:8]
+        self.write_opcode(OP_SET_PAIR_RES, [lead.code | (wid.code << 8)])
+        self.pair_leading = lead
+        self.pair_width = wid
 
     def set_dead_time(self, ns: int) -> None:
         codes = {5: 0, 10: 1, 30: 2, 100: 3}
@@ -372,7 +388,7 @@ class V1x90Driver:
         """Write the enable pattern; word count is fixed by the variant."""
         self.require_model()
         n_words = {128: 8, 64: 4, 32: 2, 16: 1}[self.n_channels]
-        if self.model.startswith("V1290") and self.resolution_ps == 25:
+        if self.model.startswith("V1290") and self.resolution is Resolution.T25:
             # At 25 ps each TDC has only 8 active channels (0,4,...28);
             # the mandatory pattern is 0x11111111 (manual Appendix B).
             for tdc in range(self.n_tdcs):
@@ -440,7 +456,12 @@ class V1x90Driver:
         if isinstance(edge_mode, str):
             edge_mode = EdgeMode[edge_mode]
         self.set_edge_detection(edge_mode)
-        self.set_resolution(cfg.get("resolution_ps", 100))
+        self.set_resolution(cfg.get("resolution_ps", Resolution.T100))
+        if self.pair_mode:
+            self.set_pair_resolution(
+                cfg["pair_leading_resolution_ps"],
+                cfg["pair_width_resolution_ps"],
+            )
         if cfg.get("dead_time_ns") is not None:
             self.set_dead_time(cfg["dead_time_ns"])
         self.set_tdc_header_trailer(cfg.get("tdc_header_trailer", True))
@@ -520,12 +541,15 @@ class V1x90Driver:
 
     def decode(self, words: Sequence[int]) -> list[TDCEvent]:
         self.require_model()
+        if self.pair_mode and self.pair_leading is None:
+            raise ValueError("pair mode is enabled but pair resolutions are not set")
         return decode_tdc(
             words,
             board=self.model,
-            resolution_ps=self.resolution_ps,
+            resolution=self.resolution,
             mode=self.mode,
-            pair_mode=self.pair_mode,
+            pair_leading=self.pair_leading,
+            pair_width=self.pair_width,
         )
 
     def read_events(self, *, blt: bool = True, max_bytes: int = 65536) -> list[TDCEvent]:

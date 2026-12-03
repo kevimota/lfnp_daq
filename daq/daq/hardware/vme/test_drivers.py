@@ -5,7 +5,7 @@ import unittest
 from .v1718 import V1718Bridge
 from .v1x90 import V1190Driver, V1290Driver
 from .v965 import V965Driver
-from .decode import EdgeMode
+from .decode import EdgeMode, PairLeadingResolution, PairWidthResolution, Resolution
 
 
 class FakeBridge:
@@ -103,15 +103,23 @@ class V1x90DriverTests(unittest.TestCase):
         driver = V1190Driver(bridge, 0xEE000000)
         driver.identify()
         driver.set_edge_detection(EdgeMode.PAIR)
-        driver.set_resolution(100)
+        driver.set_resolution(Resolution.T100)
+        driver.set_pair_resolution(PairLeadingResolution.T200, PairWidthResolution.T400)
         opcodes = [v for addr, v in bridge.writes if addr == 0x102E]
-        self.assertEqual(opcodes[-2:], [0x2500, 0])
+        # 24xx read resolution, then 25xx leading code 1 | width code 2 << 8.
+        self.assertEqual(opcodes[-4:], [0x2400, 2, 0x2500, 0x201])
+
+    def test_pair_requires_both_resolutions(self):
+        driver = V1190Driver(tdc_bridge(0x04A6, 0x00), 0xEE000000)
+        driver.identify()
+        with self.assertRaisesRegex(ValueError, "pair_leading_resolution_ps"):
+            driver.configure({"edge_mode": EdgeMode.PAIR, "resolution_ps": 100})
 
     def test_v1290_25ps_uses_appendix_b_pattern(self):
         bridge = tdc_bridge(0x050A, 0x00)
         driver = V1290Driver(bridge, 0xEE000000)
         driver.identify()
-        driver.resolution_ps = 25
+        driver.resolution = Resolution.T25
         driver.set_channel_enable_mask(0)
         opcodes = [v for addr, v in bridge.writes if addr == 0x102E]
         self.assertEqual([v for v in opcodes if v != 0x1111], [0x4600, 0x4601, 0x4602, 0x4603])

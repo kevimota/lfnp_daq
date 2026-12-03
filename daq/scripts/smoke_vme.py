@@ -45,6 +45,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--edge-mode", default="trailing",
                    choices=["pair", "trailing", "leading", "both"],
                    help="TDC edge detection mode (default: trailing)")
+    p.add_argument("--pair-leading-resolution", type=int,
+                   help="Pair-mode leading arrival resolution in ps (required for pair)")
+    p.add_argument("--pair-width-resolution", type=int,
+                   help="Pair-mode pulse-width resolution in ps (required for pair)")
     p.add_argument("--trigger-matching", action="store_true", default=True,
                    help="Use trigger matching mode (default: True)")
     p.add_argument("--continuous", action="store_true",
@@ -140,14 +144,18 @@ def test_v1190(bridge: V1718Bridge, addr: int, args) -> bool:
 
         edge_mode = getattr(EdgeMode, args.edge_mode.upper())
 
-        driver.configure({
+        cfg = {
             "trigger_matching": args.trigger_matching,
             "resolution_ps": args.resolution,
             "edge_mode": edge_mode,
             "window_width_ns": args.window_width,
             "window_offset_ns": args.window_offset,
             "geo": args.geo,
-        })
+        }
+        if edge_mode == EdgeMode.PAIR:
+            cfg["pair_leading_resolution_ps"] = args.pair_leading_resolution
+            cfg["pair_width_resolution_ps"] = args.pair_width_resolution
+        driver.configure(cfg)
         _LOG.info("  Configured: res=%dps edge=%s mode=%s",
                   args.resolution, args.edge_mode,
                   "trigger_matching" if args.trigger_matching else "continuous")
@@ -187,14 +195,18 @@ def test_v1290(bridge: V1718Bridge, addr: int, args) -> bool:
 
         edge_mode = getattr(EdgeMode, args.edge_mode.upper())
 
-        driver.configure({
+        cfg = {
             "trigger_matching": args.trigger_matching,
             "resolution_ps": args.resolution,
             "edge_mode": edge_mode,
             "window_width_ns": args.window_width,
             "window_offset_ns": args.window_offset,
             "geo": args.geo,
-        })
+        }
+        if edge_mode == EdgeMode.PAIR:
+            cfg["pair_leading_resolution_ps"] = args.pair_leading_resolution
+            cfg["pair_width_resolution_ps"] = args.pair_width_resolution
+        driver.configure(cfg)
         _LOG.info("  Configured: res=%dps edge=%s mode=%s",
                   args.resolution, args.edge_mode,
                   "trigger_matching" if args.trigger_matching else "continuous")
@@ -271,6 +283,15 @@ def main(argv: list[str] | None = None) -> int:
         # Adjust trigger_matching if --continuous specified
         if args.continuous:
             args.trigger_matching = False
+
+        if args.edge_mode == "pair":
+            missing = [flag for flag, value in (
+                ("--pair-leading-resolution", args.pair_leading_resolution),
+                ("--pair-width-resolution", args.pair_width_resolution),
+            ) if value is None]
+            if missing:
+                _LOG.error("--edge-mode pair requires %s", " and ".join(missing))
+                return 1
 
         # Run tests
         all_passed = True
