@@ -287,10 +287,16 @@ class V1718Bridge:
         gate: IOSources = IOSources.MANUAL_SW,
         reset: IOSources = IOSources.MANUAL_SW,
     ) -> None:
-        self._dev().set_scaler_conf(limit, int(auto_reset), hit, gate, reset)
+        # CAENVMELib writes mux bit 10=0 for cvInputSrc0, but the V1718
+        # manual defines bit 10=1 as Input 0; cvCoincidence sets that bit.
+        dev_hit = IOSources.COINCIDENCE if hit == IOSources.INPUT_SRC_0 else hit
+        self._dev().set_scaler_conf(limit, int(auto_reset), dev_hit, gate, reset)
 
     def get_scaler(self):
-        return self._dev().get_scaler_conf()
+        limit, auto, hit, gate, reset = self._dev().get_scaler_conf()
+        if hit == IOSources.COINCIDENCE:
+            hit = IOSources.INPUT_SRC_0
+        return limit, auto, hit, gate, reset
 
     def read_scaler_count(self) -> int:
         return self.read_register(0x1D)

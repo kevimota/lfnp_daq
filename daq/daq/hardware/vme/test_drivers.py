@@ -2,6 +2,8 @@
 
 import unittest
 
+from caen_libs.caenvme import IOSources
+
 from .v1718 import V1718Bridge
 from .v1x90 import V1190Driver, V1290Driver
 from .v965 import V965Driver
@@ -136,6 +138,31 @@ class V1x90DriverTests(unittest.TestCase):
         opcodes = [v for addr, v in bridge.writes if addr == 0x102E]
         self.assertEqual([v for v in opcodes if v != 0x1111], [0x4600, 0x4601, 0x4602, 0x4603])
         self.assertEqual(opcodes.count(0x1111), 8)
+
+
+class FakeV1718Device:
+    """Records scaler configuration and mimics the CAENVMELib readback."""
+
+    def __init__(self):
+        self.scaler = (0, 0, IOSources.MANUAL_SW, IOSources.MANUAL_SW, IOSources.MANUAL_SW)
+
+    def set_scaler_conf(self, limit, auto_reset, hit, gate, reset):
+        self.scaler = (limit, auto_reset, hit, gate, reset)
+
+    def get_scaler_conf(self):
+        limit, auto_reset, hit, gate, reset = self.scaler
+        return limit, 0x400 if auto_reset else 0, hit, gate, reset
+
+
+class V1718ScalerTests(unittest.TestCase):
+    def test_in0_hit_source_uses_mux_bit_10(self):
+        bridge = V1718Bridge(0)
+        bridge.device = FakeV1718Device()
+        bridge.configure_scaler(1023, True, IOSources.INPUT_SRC_0,
+                                IOSources.MANUAL_SW, IOSources.MANUAL_SW)
+        # CAENVMELib maps only cvCoincidence to the manual's Input 0 bit.
+        self.assertEqual(bridge.device.scaler[2], IOSources.COINCIDENCE)
+        self.assertEqual(bridge.get_scaler()[2], IOSources.INPUT_SRC_0)
 
 
 if __name__ == "__main__":
