@@ -135,6 +135,8 @@ class TDCHit:
     #: Pulse width in pair mode, converted to picoseconds (bits [18:12]).
     width_ps: int | None = None
     raw_width: int | None = None
+    #: Raw 32-bit data word as read from the module.
+    raw_word: int = 0
     tdc: int | None = None
     event_id: int | None = None
     bunch_id: int | None = None
@@ -290,6 +292,7 @@ def decode_tdc(
                             trailing=trailing,
                             width_ps=raw_width * pair_width.value,
                             raw_width=raw_width,
+                            raw_word=w,
                             tdc=pending_tdc,
                             event_id=pending_event_id,
                             bunch_id=pending_bunch_id,
@@ -303,6 +306,7 @@ def decode_tdc(
                             time_ps=raw * resolution.value,
                             raw_measurement=raw,
                             trailing=trailing,
+                            raw_word=w,
                             tdc=pending_tdc,
                             event_id=pending_event_id,
                             bunch_id=pending_bunch_id,

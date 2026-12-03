@@ -32,6 +32,18 @@ from daq.hardware.vme import (  # noqa: E402
 _LOG = logging.getLogger("vme_smoke")
 
 
+def _log_event(ev) -> None:
+    _LOG.debug("  Event: geo=%s counter=%s hits=%d errors=%d",
+               ev.geo, ev.counter, len(ev.hits), len(ev.errors))
+    for hit in ev.hits:
+        _LOG.debug(
+            "    hit ch=%s tdc=%s trailing=%s time=%d ps raw=%d "
+            "width=%s ps raw_width=%s word=0x%08X",
+            hit.channel, hit.tdc, hit.trailing, hit.time_ps,
+            hit.raw_measurement, hit.width_ps, hit.raw_width, hit.raw_word,
+        )
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="VME smoke test (V1718 + V965/V1190/V1290)")
     p.add_argument("--link", type=int, default=0, help="V1718 USB link index (default: 0)")
@@ -170,8 +182,7 @@ def test_v1190(bridge: V1718Bridge, addr: int, args) -> bool:
                 if events:
                     events_read += len(events)
                     for ev in events:
-                        _LOG.debug("  Event: geo=%s counter=%s hits=%d errors=%d",
-                                   ev.geo, ev.counter, len(ev.hits), len(ev.errors))
+                        _log_event(ev)
                 else:
                     time.sleep(0.01)
             except Exception as e:
@@ -221,8 +232,7 @@ def test_v1290(bridge: V1718Bridge, addr: int, args) -> bool:
                 if events:
                     events_read += len(events)
                     for ev in events:
-                        _LOG.debug("  Event: geo=%s counter=%s hits=%d errors=%d",
-                                   ev.geo, ev.counter, len(ev.hits), len(ev.errors))
+                        _log_event(ev)
                 else:
                     time.sleep(0.01)
             except Exception as e:

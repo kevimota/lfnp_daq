@@ -120,6 +120,7 @@ class TDCDecodeTests(unittest.TestCase):
                               mode="continuous")
         self.assertEqual(event.hits[0].channel, 31)
         self.assertEqual(event.hits[0].raw_measurement, 0x1ABCDE)
+        self.assertEqual(event.hits[0].raw_word, word)
         self.assertEqual(event.hits[0].time_ps, 0x1ABCDE * 25)
 
     def test_pair_mode_layout(self):
@@ -130,6 +131,7 @@ class TDCDecodeTests(unittest.TestCase):
                               pair_width=PairWidthResolution.T100)
         hit = event.hits[0]
         self.assertEqual((hit.raw_measurement, hit.raw_width), (0xABC, 0x21))
+        self.assertEqual(hit.raw_word, word)
         self.assertEqual((hit.time_ps, hit.width_ps), (0xABC * 200, 0x21 * 100))
 
     def test_config_validation(self):
