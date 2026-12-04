@@ -129,15 +129,17 @@ class V1x90DriverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pair_leading_resolution_ps"):
             driver.configure({"edge_mode": EdgeMode.PAIR, "resolution_ps": 100})
 
-    def test_v1290_25ps_uses_appendix_b_pattern(self):
-        bridge = tdc_bridge(0x050A, 0x00)
-        driver = V1290Driver(bridge, 0xEE000000)
-        driver.identify()
-        driver.resolution = Resolution.T25
-        driver.set_channel_enable_mask(0)
-        opcodes = [v for addr, v in bridge.writes if addr == 0x102E]
-        self.assertEqual([v for v in opcodes if v != 0x1111], [0x4600, 0x4601, 0x4602, 0x4603])
-        self.assertEqual(opcodes.count(0x1111), 8)
+    def test_v1290_25ps_uses_physical_enable_pattern(self):
+        # 460n/0x11111111 is only for the lower-resolution modes; at 25 ps
+        # the physical channel pattern uses the normal 44xx opcode.
+        for vers, n_words in ((0x00, 2), (0x02, 1)):
+            bridge = tdc_bridge(0x050A, vers)
+            driver = V1290Driver(bridge, 0xEE000000)
+            driver.identify()
+            driver.resolution = Resolution.T25
+            driver.set_channel_enable_mask(0xFFFFFFFF)
+            opcodes = [v for addr, v in bridge.writes if addr == 0x102E]
+            self.assertEqual(opcodes, [0x4400] + [0xFFFF] * n_words)
 
 
 class FakeV1718Device:

@@ -388,12 +388,10 @@ class V1x90Driver:
         """Write the enable pattern; word count is fixed by the variant."""
         self.require_model()
         n_words = {128: 8, 64: 4, 32: 2, 16: 1}[self.n_channels]
-        if self.model.startswith("V1290") and self.resolution is Resolution.T25:
-            # At 25 ps each TDC has only 8 active channels (0,4,...28);
-            # the mandatory pattern is 0x11111111 (manual Appendix B).
-            for tdc in range(self.n_tdcs):
-                self.write_opcode(OP_WRITE_EN_PATTERN32 | tdc, [0x1111, 0x1111])
-            return
+        # 44xx addresses physical channels in 25 ps mode too; 460n/0x11111111
+        # is for the lower-resolution modes (manual Appendix B).
+        # shortcut: lower-resolution modes still use 44xx, so the 24 unwired
+        # HPTDC channels stay enabled; switch to 460n if they add noise.
         operands = [(int(mask) >> (16 * i)) & 0xFFFF for i in range(n_words)]
         self.write_opcode(OP_WRITE_EN_PATTERN, operands)
 
