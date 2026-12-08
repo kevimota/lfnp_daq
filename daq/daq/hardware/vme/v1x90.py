@@ -291,7 +291,7 @@ def validate_tdc_config(cfg: dict, model: str) -> list[str]:
             f"resolution_ps {res_ps} not supported for {model}: "
             f"{list(V1X90_RESOLUTIONS[model])}"
         )
-    edge = cfg.get("edge_mode", "both")
+    edge = cfg.get("edge_mode", "leading")
     if isinstance(edge, EdgeMode):
         edge = edge.name.lower()
     if edge not in V1X90_EDGE_MODES:
@@ -749,9 +749,9 @@ class V1x90Driver:
         self.software_clear()
         self.set_acquisition_mode("trigger_matching" if cfg.get("trigger_matching", True) else "continuous")
 
-        edge_mode = cfg.get("edge_mode", "both")
+        edge_mode = cfg.get("edge_mode", "leading")
         if isinstance(edge_mode, str):
-            edge_mode = EdgeMode[edge_mode]
+            edge_mode = EdgeMode[edge_mode.upper()]
         self.set_edge_detection(edge_mode)
         self.set_resolution(cfg.get("resolution_ps", Resolution.T100))
         if self.pair_mode:

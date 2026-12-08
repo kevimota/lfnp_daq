@@ -135,6 +135,21 @@ class V1x90DriverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pair_leading_resolution_ps"):
             driver.configure({"edge_mode": EdgeMode.PAIR, "resolution_ps": 100})
 
+    def test_default_edge_mode_is_leading(self):
+        bridge = tdc_bridge(0x050A, 0x02)
+        driver = V1290Driver(bridge, 0xEE000000)
+        driver.identify()
+        driver.configure({})
+        # opcode 0x2200 (set detection) is followed by operand 2 (leading)
+        opcodes = [v for addr, v in bridge.writes if addr == 0x102E]
+        self.assertEqual(opcodes[opcodes.index(0x2200) + 1], 2)
+
+    def test_edge_mode_accepts_lowercase_string(self):
+        driver = V1290Driver(tdc_bridge(0x050A, 0x02), 0xEE000000)
+        driver.identify()
+        driver.configure({"edge_mode": "leading"})
+        self.assertFalse(driver.pair_mode)
+
     def test_v1290_25ps_uses_physical_enable_pattern(self):
         # 460n/0x11111111 is only for the lower-resolution modes; at 25 ps
         # the physical channel pattern uses the normal 44xx opcode.
