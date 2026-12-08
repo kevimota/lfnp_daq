@@ -1,18 +1,20 @@
 """Drivers for CAEN VME modules behind a V1718 USB-VME bridge."""
 
-from .decode import (
-    TDCEvent,
-    TDCHit,
+from .v965 import (
+    V965Event,
+    V965Hit,
+    decode_v965,
+    validate_v965_config,
+)
+from .v1x90 import (
     EdgeMode,
     PairLeadingResolution,
     PairWidthResolution,
     Resolution,
-    V965Event,
-    V965Hit,
+    TDCEvent,
+    TDCHit,
     decode_tdc,
-    decode_v965,
     validate_tdc_config,
-    validate_v965_config,
 )
 
 from .v1718 import V1718Bridge

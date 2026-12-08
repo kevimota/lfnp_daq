@@ -6,20 +6,114 @@ selects the threshold register stride and the data-word channel bit width.
 """
 
 import logging
+from dataclasses import dataclass
 from typing import Sequence
 
-from .decode import (
-    V965_BOARD_ID,
-    V965_CSEL,
-    V965_CHANNELS,
-    V965Event,
-    decode_v965,
-    validate_v965_config,
-    v965_threshold_offset,
-)
 from .v1718 import V1718Bridge
 
 _LOG = logging.getLogger("daq.vme")
+
+#: Board variant -> number of physical channels.
+V965_CHANNELS = {"V965": 16, "V965A": 8}
+#: Board ID read from the configuration ROM (board1<<8 | board0).
+V965_BOARD_ID = 0x03C5
+# Status register 2 (0x1022) bits [7:4]: CSEL1,CSEL0,DSEL1,DSEL0.
+V965_CSEL = {"V965": 0x2, "V965A": 0xE}
+
+
+@dataclass(frozen=True)
+class V965Hit:
+    channel: int
+    high_range: bool
+    adc: int
+    under_threshold: bool = False
+    overflow: bool = False
+
+
+@dataclass(frozen=True)
+class V965Event:
+    geo: int
+    crate: int
+    counter: int | None
+    hits: tuple[V965Hit, ...]
+
+
+def decode_v965(words: Sequence[int], n_channels: int) -> list[V965Event]:
+    """Decode V965/V965A 32-bit output words into events.
+
+    Skips not-valid (empty-buffer) words. ``n_channels`` selects the channel
+    bit width (4 for V965, 3 for V965A) and comes from hardware probing.
+    """
+    events: list[V965Event] = []
+    geo = crate = 0
+    hits: list[V965Hit] = []
+    channel_bits = 0xF if n_channels == 16 else 0x7
+    for raw in words:
+        w = int(raw) & 0xFFFFFFFF
+        kind = (w >> 24) & 0x7
+        if kind == 2:  # header
+            geo = (w >> 27) & 0x1F
+            crate = (w >> 16) & 0xFF
+            hits = []
+        elif kind == 0:  # datum
+            hits.append(
+                V965Hit(
+                    channel=(w >> 17) & channel_bits,
+                    high_range=not bool((w >> 16) & 1),
+                    adc=w & 0xFFF,
+                    under_threshold=bool((w >> 13) & 1),
+                    overflow=bool((w >> 12) & 1),
+                )
+            )
+        elif kind == 4:  # end of block
+            events.append(V965Event(geo, crate, w & 0xFFFFFF, tuple(hits)))
+            hits = []
+        # kind 6 = not valid datum; anything else is reserved.
+    return events
+
+
+def v965_threshold_offset(channel: int, high_range: bool, model: str) -> int:
+    """VME offset of a V965/V965A threshold register."""
+    if model == "V965":
+        return 0x1080 + channel * 4 + (0 if high_range else 2)
+    if model == "V965A":
+        return 0x1080 + channel * 8 + (0 if high_range else 4)
+    raise ValueError(f"unknown V965 variant {model!r}")
+
+
+def validate_v965_config(cfg: dict, model: str) -> list[str]:
+    """Collect config errors for a V965/V965A before writing registers."""
+    errors: list[str] = []
+    n_ch = V965_CHANNELS.get(model)
+    if n_ch is None:
+        return [f"unknown V965 variant {model!r}"]
+    ped = cfg.get("iped")
+    if ped is not None and not 0 <= int(ped) <= 255:
+        errors.append("iped must be 0..255")
+    if ped is not None and int(ped) < 60:
+        errors.append("iped < 60 leaves I1 < I0 and breaks charge integration")
+    for key in ("fast_clear_us", "window_us"):
+        if cfg.get(key) is not None:
+            value = float(cfg[key])
+            if not 7.0 <= value <= 38.5:
+                errors.append(f"{key} must be 7..38.5 us, got {value}")
+    if cfg.get("threshold_step") not in (None, 2, 16):
+        errors.append("threshold_step must be 2 or 16")
+    for entry in cfg.get("channels", []):
+        ch = int(entry.get("channel", -1))
+        if not 0 <= ch < n_ch:
+            errors.append(f"channel {ch} out of range for {model} (0..{n_ch - 1})")
+            continue
+        for key, high in (("threshold_high", True), ("threshold_low", False)):
+            if entry.get(key) is None:
+                continue
+            value = int(entry[key])
+            if not 0 <= value <= 255 or value & 0xFF != value:
+                errors.append(f"ch{ch} {key} must be 0..255, got {value}")
+            addr = v965_threshold_offset(ch, high, model)
+            if not 0x1080 <= addr <= 0x10BE:
+                errors.append(f"ch{ch} {key} maps outside the threshold memory")
+    return errors
 
 # Register offsets (base address + offset, D16 unless noted).
 _FIRMWARE = 0x1000

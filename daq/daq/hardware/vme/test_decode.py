@@ -6,14 +6,16 @@ No hardware is needed.
 
 import unittest
 
-from .decode import (
+from .v1x90 import (
     PairLeadingResolution,
     PairWidthResolution,
     Resolution,
     decode_tdc,
+    validate_tdc_config,
+)
+from .v965 import (
     decode_v965,
     v965_threshold_offset,
-    validate_tdc_config,
     validate_v965_config,
 )
 

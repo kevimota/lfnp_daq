@@ -5,9 +5,15 @@ import unittest
 from caen_libs.caenvme import IOSources
 
 from .v1718 import V1718Bridge
-from .v1x90 import V1190Driver, V1290Driver
+from .v1x90 import (
+    EdgeMode,
+    PairLeadingResolution,
+    PairWidthResolution,
+    Resolution,
+    V1190Driver,
+    V1290Driver,
+)
 from .v965 import V965Driver
-from .decode import EdgeMode, PairLeadingResolution, PairWidthResolution, Resolution
 
 
 class FakeBridge:
