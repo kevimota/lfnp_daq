@@ -84,6 +84,43 @@ class V965DriverTests(unittest.TestCase):
             (0x1040, 0),       # event counter reset
         ])
 
+    def test_configure_clears_test_acq_by_default(self):
+        bridge = v965_bridge(0x2)
+        driver = V965Driver(bridge, 0xEE000000)
+        driver.identify()
+        bridge.writes.clear()
+        driver.configure({"iped": 180})
+        self.assertIn((0x1034, 1 << 6), bridge.writes)
+
+    def test_configure_sets_test_acq_when_requested(self):
+        bridge = v965_bridge(0x2)
+        driver = V965Driver(bridge, 0xEE000000)
+        driver.identify()
+        bridge.writes.clear()
+        driver.configure({"iped": 180, "test_acq": True})
+        self.assertIn((0x1032, 1 << 6), bridge.writes)
+        self.assertNotIn((0x1034, 1 << 6), bridge.writes)
+
+    def test_load_test_event_follows_manual_sequence(self):
+        bridge = v965_bridge(0x2)
+        driver = V965Driver(bridge, 0xEE000000)
+        driver.identify()
+        bridge.writes.clear()
+        words = list(range(0x100, 0x120))
+        driver.load_test_event(words)
+        self.assertEqual(bridge.writes, [
+            (0x1032, 1 << 6),          # reset write pointer
+            (0x1034, 1 << 6),          # reset read pointer, release write
+            *[(0x103E, w) for w in words],
+            (0x1032, 1 << 6),          # reset write pointer, release read
+        ])
+
+    def test_load_test_event_requires_32_words(self):
+        driver = V965Driver(v965_bridge(0x2), 0xEE000000)
+        driver.identify()
+        with self.assertRaisesRegex(ValueError, "exactly 32"):
+            driver.load_test_event([0] * 31)
+
 
 class V1x90DriverTests(unittest.TestCase):
     def test_probe_variant(self):

@@ -284,13 +284,19 @@ class V965Driver:
     def set_geo(self, geo: int) -> None:
         self.bridge.write16(self._addr(_GEO), geo & 0x1F)
 
+    def set_test_mode(self, enabled: bool) -> None:
+        """Enable/disable acquisition test mode (Bit 6 of Bit Set 2)."""
+        self._set_mode(_MODE_TEST_ACQ, bool(enabled))
+
     def load_test_event(self, words: Sequence[int]) -> None:
-        """Fill the test FIFO with up to 32 16-bit words (32-bit writes)."""
-        if len(words) > 32:
-            raise ValueError("V965 test event holds at most 32 words")
-        self.bridge.write16(self._addr(_TEST_EVENT_WRITE), 0)  # reset test pointer
+        """Load one 32-word test event per manual §5.7.2, leaving test mode on."""
+        if len(words) != 32:
+            raise ValueError("V965 test event needs exactly 32 words")
+        self._set_mode(_MODE_TEST_ACQ, True)   # reset write pointer
+        self._set_mode(_MODE_TEST_ACQ, False)  # reset read pointer, release write
         for w in words:
             self.bridge.write16(self._addr(_TEST_EVENT_WRITE), int(w) & 0xFFFF)
+        self._set_mode(_MODE_TEST_ACQ, True)   # reset write pointer, release read
 
     # ── configuration ───────────────────────────────────────────
 
@@ -382,8 +388,7 @@ class V965Driver:
         self._set_mode(_MODE_AUTO_INCR, cfg.get("auto_incr", True))
         self._set_mode(_MODE_ALL_TRG, cfg.get("all_triggers", True))
         self._set_mode(_MODE_OFFLINE, cfg.get("offline", False))
-        if cfg.get("test_acq"):
-            self._set_mode(_MODE_TEST_ACQ, True)
+        self._set_mode(_MODE_TEST_ACQ, bool(cfg.get("test_acq", False)))
         if cfg.get("slide_constant") is not None:
             self.bridge.write16(self._addr(_SLIDE_CONSTANT), int(cfg["slide_constant"]) & 0xFFF)
 

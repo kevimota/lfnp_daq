@@ -286,7 +286,8 @@ vector)`, `set_event_trigger(n)`, and `set_geo(geo)`.
 | `read_status()` | Dict with `data_ready`, `global_data_ready`, `busy`, `global_busy`, `purged`, `evrdy`, `buffer_empty`, `buffer_full`. |
 | `data_ready()` | Single `DREADY` check. |
 | `event_counter()` | Reads the 24-bit event counter. On some firmware this does not reset and is not reliable; use the counter in each decoded event instead. |
-| `load_test_event(words)` | Fill the 32-word test FIFO. |
+| `set_test_mode(enabled)` | Enable/disable acquisition test mode (Bit 6 of Bit Set 2). |
+| `load_test_event(words)` | Load exactly 32 test words using the manual's set/clear/set sequence; leaves test mode on. |
 | `read_raw_d32(n_words=1088)` | D32 readout, stops at the first not-valid word. |
 | `read_raw_blt(max_words=1088, mblt=False)` | BLT readout. |
 | `decode(words)` | Decode raw 32-bit words. |
