@@ -10,6 +10,7 @@ results, and managing sensors and users.
 - [Scans](scans.md) — the run list and the New Scan form.
 - [Scan detail](scan-detail.md) — monitor, log, edit, and download a run.
 - [Hardware](hardware.md) — register power supplies and digitizers.
+- [VME modules](vme.md) — drivers for the V1718 bridge, V965 QDC, and V1190/V1290 TDCs.
 - [Sensors](sensors.md) — browse sensor history and send ESP32 data.
 - [Administration](administration.md) — settings, users, and your profile.
 - [Reference](reference.md) — result files and troubleshooting.

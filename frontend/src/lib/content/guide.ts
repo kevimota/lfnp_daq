@@ -17,6 +17,7 @@ const pages = [
   { slug: 'scans', title: 'Scans', file: './guide/scans.md' },
   { slug: 'scan-detail', title: 'Scan detail', file: './guide/scan-detail.md' },
   { slug: 'hardware', title: 'Hardware', file: './guide/hardware.md' },
+  { slug: 'vme', title: 'VME modules', file: './guide/vme.md' },
   { slug: 'sensors', title: 'Sensors', file: './guide/sensors.md' },
   { slug: 'administration', title: 'Administration', file: './guide/administration.md' },
   { slug: 'reference', title: 'Reference', file: './guide/reference.md' }
