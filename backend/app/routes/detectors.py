@@ -402,6 +402,7 @@ async def detector_status(detector_id: int, session: SessionDep):
             data = await _daq_post(
                 "/daq/detector/status",
                 {"channels": _channel_refs(live)},
+                timeout=60,
             )
             for entry in data.get("channels", []):
                 key = (

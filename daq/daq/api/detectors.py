@@ -1,5 +1,4 @@
 import asyncio
-import logging
 import os
 import time
 
@@ -10,10 +9,8 @@ from sqlmodel import select
 from caen_libs._caenhvwrappertypes import LinkType, SystemType
 
 from ..core.db import CaenPS, get_session
-from ..detector_logic import is_tripped, kind_order, validate_setpoint
+from ..detector_logic import is_settled, is_tripped, kind_order, validate_setpoint
 from ..hardware import CaenPSInterface, is_transient_hv_error
-
-_LOG = logging.getLogger("daq.detectors")
 
 #: Interval between ramp-status polls and the total wait before a group is
 #: reported as not settled. The CAEN module keeps ramping at its own configured
@@ -81,12 +78,13 @@ def _result(channel, **extra) -> dict:
     }
 
 
-async def _apply_group(interfaces, group, targets, timeout) -> list[dict]:
+async def _apply_group(
+    interfaces, group, targets, timeout, power_on: bool = True
+) -> list[dict]:
     """Set every target in one group, then wait for the ramps to settle.
 
-    Each channel carries its own result. A channel that fails validation or a
-    transfer is reported but does not stop the others in the group; the caller
-    decides whether to continue to the next group.
+    Targets are assumed to be validated already. Each channel carries its own
+    result; the caller decides whether to continue to the next group.
     """
     results = [_result(ch, status="pending") for ch in group]
     pending = set(range(len(group)))
@@ -96,13 +94,9 @@ async def _apply_group(interfaces, group, targets, timeout) -> list[dict]:
         target = targets[index]
         results[index]["target"] = target
         try:
-            vmax = iface.read_voltage_limit(channel.slot, channel.channel)
-            error = validate_setpoint(target, vmax)
-            if error:
-                results[index].update(status="error", error=error)
-                pending.discard(index)
-                continue
             iface.set_voltage(channel.slot, channel.channel, target)
+            if power_on:
+                iface.power_on(channel.slot, channel.channel)
             results[index]["status"] = "ramping"
         except Exception as exc:
             results[index].update(status="error", error=str(exc))
@@ -125,7 +119,9 @@ async def _apply_group(interfaces, group, targets, timeout) -> list[dict]:
             if is_tripped(state):
                 results[index]["status"] = "tripped"
                 pending.discard(index)
-            elif not state["ramping"]:
+            elif not state["ramping"] and is_settled(
+                state.get("vmon", 0), targets[index]
+            ):
                 results[index]["status"] = "done"
                 pending.discard(index)
 
@@ -141,6 +137,28 @@ async def _apply_group(interfaces, group, targets, timeout) -> list[dict]:
         await asyncio.sleep(RAMP_POLL_SECONDS)
 
     return results
+
+
+def _validate_targets(interfaces, channels, targets) -> tuple[list[dict], bool]:
+    """Read each channel limit and check the target before any write happens."""
+    results = []
+    failed = False
+    for channel, target in zip(channels, targets):
+        entry = _result(channel, target=target)
+        try:
+            vmax = interfaces[channel.power_supply_id].read_voltage_limit(
+                channel.slot, channel.channel
+            )
+            error = validate_setpoint(target, vmax)
+        except Exception as exc:
+            error = str(exc)
+        if error:
+            entry.update(status="error", error=error)
+            failed = True
+        else:
+            entry["status"] = "validated"
+        results.append(entry)
+    return results, failed
 
 
 def _all_done(results: list[dict]) -> bool:
@@ -165,6 +183,17 @@ async def apply_detector(req: ApplyRequest):
     interfaces = _interfaces({ch.power_supply_id for ch in req.channels})
     results: list[dict] = []
     try:
+        targets = [ch.target_value for ch in req.channels]
+        validation, failed = _validate_targets(interfaces, req.channels, targets)
+        if failed:
+            return {
+                "success": False,
+                "channels": validation,
+                "error": (
+                    "One or more setpoints are invalid; no channel was changed"
+                ),
+            }
+
         for kind in kind_order(req.direction):
             group = [ch for ch in req.channels if ch.kind == kind]
             if not group:
@@ -206,7 +235,8 @@ async def off_detector(req: ChannelsRequest):
             if not group:
                 continue
             group_results = await _apply_group(
-                interfaces, group, [0.0 for _ in group], RAMP_TIMEOUT_SECONDS
+                interfaces, group, [0.0 for _ in group], RAMP_TIMEOUT_SECONDS,
+                power_on=False,
             )
             for channel, result in zip(group, group_results):
                 try:

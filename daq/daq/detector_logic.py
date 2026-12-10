@@ -29,3 +29,14 @@ def is_tripped(status: dict) -> bool:
         or status.get("overvoltage")
         or status.get("external_trip")
     )
+
+
+def is_settled(measured: float, target: float) -> bool:
+    """Whether the measured value has reached the target within tolerance.
+
+    Used together with the ramping status bit: a channel that has just been
+    given a new setpoint can briefly report "not ramping" before the ramp
+    starts, so its measured value must also be close.
+    """
+    return abs(measured - target) <= max(1.0, abs(target) * 0.01)
+
