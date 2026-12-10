@@ -299,9 +299,6 @@ async def detector_limits(req: ChannelsRequest):
                 entry["vmax"] = iface.read_voltage_limit(
                     channel.slot, channel.channel
                 )
-                entry["imax"] = iface.read_current_limit(
-                    channel.slot, channel.channel
-                )
             except Exception as exc:
                 entry["error"] = str(exc)
             results.append(entry)

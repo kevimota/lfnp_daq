@@ -174,18 +174,11 @@ class CaenPSInterface:
         }
 
     def read_voltage_limit(self, slot: int, channel: int) -> float:
-        """Read the channel's hardware maximum voltage (SVMax)."""
+        """Read the channel's voltage limit (SVMax)."""
         if self.device is None:
             self.connect()
         [vmax] = self.device.get_ch_param(slot, [channel], "SVMax")
         return vmax
-
-    def read_current_limit(self, slot: int, channel: int) -> float:
-        """Read the channel's hardware maximum current (IMax)."""
-        if self.device is None:
-            self.connect()
-        [imax] = self.device.get_ch_param(slot, [channel], "IMax")
-        return imax
 
     def read_channel_state(self, slot: int, channel: int) -> dict:
         """Read setpoints, measurements and status in one structure."""

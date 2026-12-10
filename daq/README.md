@@ -93,7 +93,7 @@ All HTTP endpoints require `X-DAQ-Key: <DAQ_API_KEY>`. The backend adds it.
 | POST | `/daq/detector/apply` | Apply per-channel voltage targets with LV/HV ordering and ramp wait. |
 | POST | `/daq/detector/off` | Ramp channels to zero, then power them off (HV first). |
 | POST | `/daq/detector/status` | Read VSet/VMon/ISet/IMon and status for a channel list. |
-| POST | `/daq/detector/limits` | Read VMax/IMax for a channel list. |
+| POST | `/daq/detector/limits` | Read the voltage limit (SVMax) for a channel list. |
 | POST | `/daq/vme/scan` | Enumerate V1718 bridges on links 0–19. |
 | POST | `/daq/vme/test` | Open one bridge (`link`). |
 | POST | `/daq/vme/system_reset` | Assert SYSRES on the crate behind one bridge (`link`). |
@@ -124,7 +124,7 @@ The detector endpoints are used by the backend for the Detectors page. They are
 independent of scans: each request carries the channel list, nothing is read
 from the detector tables.
 
-- `apply` validates every target against the channel `VMax` before writing
+- `apply` validates every target against the channel voltage limit `SVMax` before writing
   anything, sets the target, switches the output on, then polls until the ramps
   finish (or `DETECTOR_RAMP_TIMEOUT_SECONDS`, default 300 s). A channel is only
   reported `done` when it is no longer ramping and its measured value is within

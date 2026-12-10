@@ -19,7 +19,7 @@ def validate_setpoint(value: float, vmax: float | None) -> str | None:
     if value < 0:
         return f"target {value} is negative"
     if vmax is not None and vmax > 0 and value > vmax:
-        return f"target {value} exceeds VMax {vmax}"
+        return f"target {value} exceeds SVMax {vmax}"
     return None
 
 

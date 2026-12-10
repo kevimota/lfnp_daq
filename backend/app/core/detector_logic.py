@@ -36,7 +36,7 @@ def validate_setpoint(value: float, vmax: float | None) -> str | None:
     if vmax is None:
         return None
     if vmax > 0 and value > vmax:
-        return f"setpoint {value} exceeds VMax {vmax}"
+        return f"setpoint {value} exceeds SVMax {vmax}"
     return None
 
 

@@ -126,7 +126,7 @@ async def _daq_post(path: str, payload: dict, timeout: float = 30) -> dict:
 
 
 async def _limits_for(channels) -> dict:
-    """Fetch VMax/IMax from the DAQ for the given physical channels."""
+    """Fetch the voltage limit (SVMax) from the DAQ for the given channels."""
     data = await _daq_post(
         "/daq/detector/limits", {"channels": _channel_refs(channels)}
     )

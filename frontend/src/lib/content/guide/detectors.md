@@ -27,7 +27,7 @@ used on the [Hardware](hardware.md) page and in HV scans.
 A physical channel can belong to one detector only; attaching it again is
 rejected.
 
-Setpoints are checked against the channel's hardware maximum voltage (VMax)
+Setpoints are checked against the channel's voltage limit (SVMax)
 when you save, so the DAQ must be reachable while editing channels. Saving only
 stores the configuration. It never changes the hardware.
 
@@ -69,7 +69,7 @@ This is the only action that changes hardware.
 
 Safety behaviour:
 
-- Every target is validated against VMax again before it is written. An
+- Every target is validated against SVMax again before it is written. An
   out-of-range value is refused and no channel is changed by that request.
 - Applying a state sets each channel's target, switches the output on, and
   waits until the measured value is within tolerance of the target.

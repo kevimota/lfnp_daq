@@ -298,10 +298,11 @@ Channel body:
 ```
 
 A physical channel `(power_supply_id, slot, channel)` can belong to one detector
-only. Setpoints are validated against the channel's `VMax` (read from the DAQ)
-when saving and again right before applying. Saving configuration never changes
-the hardware; only `apply` and `off` do. Deleting a power supply leaves detector
-channels in place marked `is_orphaned`, so they show as unusable until edited.
+only. Setpoints are validated against the channel's voltage limit `SVMax` (read
+from the DAQ) when saving and again right before applying. Saving configuration
+never changes the hardware; only `apply` and `off` do. Deleting a power supply
+leaves detector channels in place marked `is_orphaned`, so they show as unusable
+until edited.
 
 `GET /detectors/{id}/status` returns per channel `vset`, `vmon`, `iset`, `imon`,
 `is_on`, `ramping`, `tripped`, `status_raw`, plus a detector `state` of
