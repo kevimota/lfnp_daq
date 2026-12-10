@@ -173,6 +173,42 @@ class CaenPSInterface:
             "HVMax": (status & (1 << 7)) != 0,
         }
 
+    def read_voltage_limit(self, slot: int, channel: int) -> float:
+        """Read the channel's hardware maximum voltage (VMax)."""
+        if self.device is None:
+            self.connect()
+        [vmax] = self.device.get_ch_param(slot, [channel], "VMax")
+        return vmax
+
+    def read_current_limit(self, slot: int, channel: int) -> float:
+        """Read the channel's hardware maximum current (IMax)."""
+        if self.device is None:
+            self.connect()
+        [imax] = self.device.get_ch_param(slot, [channel], "IMax")
+        return imax
+
+    def read_channel_state(self, slot: int, channel: int) -> dict:
+        """Read setpoints, measurements and status in one structure."""
+        if self.device is None:
+            self.connect()
+        [vset] = self.device.get_ch_param(slot, [channel], "V0Set")
+        [iset] = self.device.get_ch_param(slot, [channel], "I0Set")
+        [vmon] = self.device.get_ch_param(slot, [channel], "VMon")
+        [imon] = self.device.get_ch_param(slot, [channel], "IMon")
+        status = self.read_status(slot, channel)
+        return {
+            "vset": vset,
+            "iset": iset,
+            "vmon": vmon,
+            "imon": imon,
+            "is_on": status["is_on"],
+            "ramping": status["ramping_up"] or status["ramping_down"],
+            "tripped": status["overcurrent"]
+            or status["overvoltage"]
+            or status["external_trip"],
+            "status_raw": status,
+        }
+
     def power_all_on(self, channels: list[dict]) -> bool:
         """Power on multiple channels simultaneously."""
         if not channels:
