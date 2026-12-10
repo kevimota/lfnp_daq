@@ -107,3 +107,7 @@ class DetectorResponse(SQLModel):
     created_at: datetime
     updated_at: datetime
     channels: List[DetectorChannelResponse] = []
+
+
+class DetectorApplyRequest(SQLModel):
+    state: str

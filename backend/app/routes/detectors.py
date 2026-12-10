@@ -1,12 +1,20 @@
 from datetime import datetime, UTC
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import select
 
 from ..routes.users import get_current_user
+from ..core.config import config
 from ..core.db import SessionDep
+from ..core.detector_logic import (
+    channel_key,
+    derive_detector_state,
+    validate_setpoint,
+)
 from ..models.detector import (
     Detector,
+    DetectorApplyRequest,
     DetectorChannel,
     DetectorChannelCreate,
     DetectorChannelResponse,
@@ -88,6 +96,71 @@ def _ensure_channel_free(
         )
 
 
+def _channel_refs(channels) -> list[dict]:
+    return [
+        {
+            "power_supply_id": c.power_supply_id,
+            "slot": c.slot,
+            "channel": c.channel,
+        }
+        for c in channels
+    ]
+
+
+async def _daq_post(path: str, payload: dict, timeout: float = 30) -> dict:
+    try:
+        async with httpx.AsyncClient(
+            timeout=timeout, verify=False, headers=config.DAQ_HEADERS
+        ) as client:
+            resp = await client.post(f"{config.DAQ_URL}{path}", json=payload)
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="DAQ service is unreachable")
+    if resp.status_code != 200:
+        detail = "DAQ error"
+        try:
+            detail = resp.json().get("detail", detail)
+        except Exception:
+            pass
+        raise HTTPException(status_code=resp.status_code, detail=detail)
+    return resp.json()
+
+
+async def _limits_for(channels) -> dict:
+    """Fetch VMax/IMax from the DAQ for the given physical channels."""
+    data = await _daq_post(
+        "/daq/detector/limits", {"channels": _channel_refs(channels)}
+    )
+    limits = {}
+    for channel, entry in zip(channels, data.get("channels", [])):
+        key = channel_key(channel)
+        if entry.get("error"):
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "Cannot read hardware limits for power supply "
+                    f"{channel.power_supply_id} slot {channel.slot} "
+                    f"channel {channel.channel}: {entry['error']}"
+                ),
+            )
+        limits[key] = entry
+    return limits
+
+
+def _check_setpoints(channels, limits) -> None:
+    for channel in channels:
+        vmax = limits[channel_key(channel)].get("vmax")
+        for field in ("standby_value", "working_value"):
+            error = validate_setpoint(getattr(channel, field), vmax)
+            if error:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"{field} for slot {channel.slot} "
+                        f"channel {channel.channel}: {error}"
+                    ),
+                )
+
+
 @router.get("", response_model=list[DetectorResponse])
 def list_detectors(session: SessionDep):
     detectors = session.exec(select(Detector).order_by(Detector.name)).all()
@@ -95,11 +168,28 @@ def list_detectors(session: SessionDep):
 
 
 @router.post("", response_model=DetectorResponse, status_code=201)
-def create_detector(payload: DetectorCreate, session: SessionDep):
+async def create_detector(payload: DetectorCreate, session: SessionDep):
     if session.exec(select(Detector).where(Detector.name == payload.name)).first():
         raise HTTPException(
             status_code=409, detail="A detector with this name already exists"
         )
+
+    for item in payload.channels:
+        _validate_kind(item.kind)
+        _ensure_channel_free(
+            item.power_supply_id, item.slot, item.channel, session
+        )
+    if payload.channels:
+        seen = set()
+        for item in payload.channels:
+            key = (item.power_supply_id, item.slot, item.channel)
+            if key in seen:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Duplicate channel in detector payload",
+                )
+            seen.add(key)
+        _check_setpoints(payload.channels, await _limits_for(payload.channels))
 
     detector = Detector(
         name=payload.name,
@@ -173,7 +263,7 @@ def delete_detector(detector_id: int, session: SessionDep):
     response_model=DetectorChannelResponse,
     status_code=201,
 )
-def add_channel(
+async def add_channel(
     detector_id: int, payload: DetectorChannelCreate, session: SessionDep
 ):
     _get_detector(detector_id, session)
@@ -181,6 +271,7 @@ def add_channel(
     _ensure_channel_free(
         payload.power_supply_id, payload.slot, payload.channel, session
     )
+    _check_setpoints([payload], await _limits_for([payload]))
     channel = DetectorChannel(detector_id=detector_id, **payload.model_dump())
     session.add(channel)
     session.commit()
@@ -192,7 +283,7 @@ def add_channel(
     "/{detector_id}/channels/{channel_id}",
     response_model=DetectorChannelResponse,
 )
-def update_channel(
+async def update_channel(
     detector_id: int,
     channel_id: int,
     payload: DetectorChannelUpdate,
@@ -206,12 +297,15 @@ def update_channel(
     if "kind" in data:
         _validate_kind(data["kind"])
 
-    power_supply_id = data.get("power_supply_id", channel.power_supply_id)
-    slot = data.get("slot", channel.slot)
-    ch_index = data.get("channel", channel.channel)
+    merged = DetectorChannel(**{**channel.model_dump(), **data})
     _ensure_channel_free(
-        power_supply_id, slot, ch_index, session, exclude_id=channel_id
+        merged.power_supply_id,
+        merged.slot,
+        merged.channel,
+        session,
+        exclude_id=channel_id,
     )
+    _check_setpoints([merged], await _limits_for([merged]))
 
     for field, value in data.items():
         setattr(channel, field, value)
@@ -229,3 +323,145 @@ def delete_channel(detector_id: int, channel_id: int, session: SessionDep):
     session.delete(channel)
     session.commit()
     return {"success": True, "message": "Detector channel deleted"}
+
+
+# ── Control (proxy to the DAQ) ──────────────────────────────────
+
+
+def _usable_channels(detector_id: int, session) -> list[DetectorChannel]:
+    channels = [
+        ch
+        for ch in _channels_for(detector_id, session)
+        if not ch.is_orphaned
+    ]
+    if not channels:
+        raise HTTPException(
+            status_code=400, detail="Detector has no usable channels"
+        )
+    return channels
+
+
+@router.post("/{detector_id}/apply")
+async def apply_detector_state(
+    detector_id: int, payload: DetectorApplyRequest, session: SessionDep
+):
+    if payload.state not in ("standby", "working"):
+        raise HTTPException(
+            status_code=400, detail="state must be 'standby' or 'working'"
+        )
+    _get_detector(detector_id, session)
+    channels = _usable_channels(detector_id, session)
+    value_field = (
+        "standby_value" if payload.state == "standby" else "working_value"
+    )
+    targets = [
+        {
+            "power_supply_id": ch.power_supply_id,
+            "slot": ch.slot,
+            "channel": ch.channel,
+            "kind": ch.kind,
+            "target_value": getattr(ch, value_field),
+        }
+        for ch in channels
+    ]
+    return await _daq_post(
+        "/daq/detector/apply",
+        {"channels": targets, "direction": f"to_{payload.state}"},
+        timeout=900,
+    )
+
+
+@router.post("/{detector_id}/off")
+async def switch_off_detector(detector_id: int, session: SessionDep):
+    _get_detector(detector_id, session)
+    channels = _usable_channels(detector_id, session)
+    refs = [
+        {
+            "power_supply_id": ch.power_supply_id,
+            "slot": ch.slot,
+            "channel": ch.channel,
+            "kind": ch.kind,
+        }
+        for ch in channels
+    ]
+    return await _daq_post(
+        "/daq/detector/off", {"channels": refs}, timeout=900
+    )
+
+
+@router.get("/{detector_id}/status")
+async def detector_status(detector_id: int, session: SessionDep):
+    _get_detector(detector_id, session)
+    channels = _channels_for(detector_id, session)
+    live = [ch for ch in channels if not ch.is_orphaned]
+
+    readings: dict[tuple[int, int, int], dict] = {}
+    daq_error = None
+    if live:
+        try:
+            data = await _daq_post(
+                "/daq/detector/status",
+                {"channels": _channel_refs(live)},
+            )
+            for entry in data.get("channels", []):
+                key = (
+                    entry.get("power_supply_id"),
+                    entry.get("slot"),
+                    entry.get("channel"),
+                )
+                readings[key] = entry
+        except HTTPException as exc:
+            daq_error = exc.detail
+
+    def channel_entry(channel: DetectorChannel) -> dict:
+        entry = {
+            "id": channel.id,
+            "label": channel.label,
+            "kind": channel.kind,
+            "power_supply_id": channel.power_supply_id,
+            "slot": channel.slot,
+            "channel": channel.channel,
+            "standby_value": channel.standby_value,
+            "working_value": channel.working_value,
+            "unit": channel.unit,
+            "is_orphaned": channel.is_orphaned,
+            "vset": None,
+            "vmon": None,
+            "iset": None,
+            "imon": None,
+            "is_on": None,
+            "ramping": None,
+            "tripped": None,
+            "status_raw": None,
+            "error": None,
+        }
+        if channel.is_orphaned:
+            entry["error"] = "power supply deleted"
+            return entry
+        if daq_error:
+            entry["error"] = daq_error
+            return entry
+        reading = readings.get(channel_key(channel), {})
+        if reading.get("error"):
+            entry["error"] = reading["error"]
+            return entry
+        for key in (
+            "vset",
+            "vmon",
+            "iset",
+            "imon",
+            "is_on",
+            "ramping",
+            "tripped",
+            "status_raw",
+        ):
+            entry[key] = reading.get(key)
+        return entry
+
+    return {
+        "detector_id": detector_id,
+        "state": derive_detector_state(live, readings),
+        "error": daq_error,
+        "channels": [channel_entry(ch) for ch in channels],
+    }
+
