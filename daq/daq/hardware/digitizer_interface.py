@@ -45,7 +45,7 @@ _NUMERIC_ARG_TYPES = {
 
 _STRING_ARG_TYPES = {ConnectionType.ETH_V4718}
 
-_LINK_SCAN_LIMIT = 10
+LINK_SCAN_LIMIT = 20
 
 
 @dataclass(slots=True)
@@ -162,7 +162,7 @@ def test_connection(
 
     candidates: list[str] = [_normalize_arg(ctype, arg)]
     if link_scan and ctype in _NUMERIC_ARG_TYPES:
-        candidates += [str(i) for i in range(_LINK_SCAN_LIMIT) if str(i) not in candidates]
+        candidates += [str(i) for i in range(LINK_SCAN_LIMIT) if str(i) not in candidates]
 
     attempts: list[tuple[str, Error]] = []
     for link in candidates:
@@ -199,7 +199,7 @@ def enumerate_digitizers(
     connection_type: int,
     conet_node: int = 0,
     vme_base_address: int = 0,
-    max_links: int = _LINK_SCAN_LIMIT,
+    max_links: int = LINK_SCAN_LIMIT,
 ) -> list[dict]:
     ctype = ConnectionType(connection_type)
     devices: list[dict] = []
@@ -239,3 +239,31 @@ def test_connection_by_id(digitizer_id: int) -> dict:
             conet_node=row.conet_node,
             vme_base_address=row.vme_base_address,
         )
+
+
+def reset_digitizer_by_id(digitizer_id: int) -> dict:
+    from ..core.db import get_session, CaenDigitizer
+
+    with get_session() as session:
+        row = session.get(CaenDigitizer, digitizer_id)
+        if row is None:
+            return {"success": False, "error": f"Digitizer {digitizer_id} not found"}
+
+        device = None
+        try:
+            # Open only the configured link: scanning could reset the wrong board.
+            device = open_device(
+                connection_type=row.connection_type,
+                arg=row.arg,
+                conet_node=row.conet_node,
+                vme_base_address=row.vme_base_address,
+            )
+            device.reset()
+            return {"success": True, "message": "Digitizer reset to defaults"}
+        except Error as e:
+            return {"success": False, "error": str(e), "hint": _error_hint([e])}
+        except RuntimeError as e:
+            return {"success": False, "error": str(e)}
+        finally:
+            if device is not None:
+                device.close()

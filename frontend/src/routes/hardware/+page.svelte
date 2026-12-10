@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Plus, Pencil, Trash2, ArrowLeft } from '@lucide/svelte';
+  import { Plus, Pencil, Trash2, ArrowLeft, Zap } from '@lucide/svelte';
   import api from '$lib/api';
   import { toast } from '$lib/toast';
   import { formatApiError } from '$lib/apiError';
@@ -157,6 +157,7 @@
   let creatingDigitizer = $state(false);
   let updatingDigitizer = $state(false);
   let testingDigitizerId: number | null = $state(null);
+  let resettingDigitizerId: number | null = $state(null);
   let showScanDigitizerModal = $state(false);
   let scanningDigitizers = $state(false);
   let scannedDevices: { link: string; model_name: string; serial_number: number }[] = $state([]);
@@ -183,7 +184,7 @@
   });
 
   onMount(async () => {
-    await Promise.all([fetchSupplies(), fetchDigitizers()]);
+    await Promise.all([fetchSupplies(), fetchDigitizers(), fetchBridges()]);
   });
 
   async function fetchDigitizers() {
@@ -259,6 +260,23 @@
     }
   }
 
+  async function resetDigitizer(d: Digitizer) {
+    if (!confirm(`Reset digitizer "${d.name}" to factory defaults? This will stop any active acquisition and discard the current configuration.`)) return;
+    resettingDigitizerId = d.id;
+    try {
+      const { data } = await api.post(`/hardware/caen-digitizers/${d.id}/reset`);
+      if (data.success) {
+        toast.success(`Digitizer "${d.name}" reset to defaults`);
+      } else {
+        toast.error((data.error || 'Reset failed') + (data.hint ? ' — ' + data.hint : ''));
+      }
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Reset failed');
+    } finally {
+      resettingDigitizerId = null;
+    }
+  }
+
   async function scanDigitizers() {
     showScanDigitizerModal = true;
     scanningDigitizers = true;
@@ -281,6 +299,136 @@
     newDigitizer.arg = device.link;
     showScanDigitizerModal = false;
     showNewDigitizerModal = true;
+  }
+
+  // ── VME bridges ───────────────────────────────────────────────
+
+  interface VMEBridge {
+    id: number;
+    name: string;
+    link: number;
+    comment: string;
+  }
+
+  let bridges: VMEBridge[] = $state([]);
+  let showNewBridgeModal = $state(false);
+  let showEditBridgeModal = $state(false);
+  let creatingBridge = $state(false);
+  let updatingBridge = $state(false);
+  let testingBridgeId: number | null = $state(null);
+  let resettingBridgeId: number | null = $state(null);
+  let showScanBridgeModal = $state(false);
+  let scanningBridges = $state(false);
+  let scannedBridges: { link: number; fw_release: string; driver_release: string; rotary_switches: number }[] = $state([]);
+
+  let newBridge = $state({ name: '', link: 0, comment: '' });
+  let editBridge = $state({ id: 0, name: '', link: 0, comment: '' });
+
+  async function fetchBridges() {
+    try {
+      const { data } = await api.get('/hardware/caen-vme-bridges');
+      bridges = data;
+    } catch {}
+  }
+
+  function resetBridgeForm() {
+    newBridge = { name: '', link: 0, comment: '' };
+  }
+
+  async function createBridge() {
+    creatingBridge = true;
+    try {
+      await api.post('/hardware/caen-vme-bridges', newBridge);
+      showNewBridgeModal = false;
+      await fetchBridges();
+      resetBridgeForm();
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Failed to create VME bridge');
+    } finally {
+      creatingBridge = false;
+    }
+  }
+
+  function openEditBridgeModal(b: VMEBridge) {
+    editBridge = { ...b };
+    showEditBridgeModal = true;
+  }
+
+  async function updateBridge() {
+    updatingBridge = true;
+    try {
+      await api.put(`/hardware/caen-vme-bridges/${editBridge.id}`, editBridge);
+      showEditBridgeModal = false;
+      await fetchBridges();
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Failed to update VME bridge');
+    } finally {
+      updatingBridge = false;
+    }
+  }
+
+  async function deleteBridge(b: VMEBridge) {
+    if (!confirm(`Delete VME bridge "${b.name}"?`)) return;
+    try {
+      await api.delete(`/hardware/caen-vme-bridges/${b.id}`);
+      toast.success(`VME bridge "${b.name}" deleted`);
+      await fetchBridges();
+    } catch (err: any) {
+      toast.error(formatApiError(err, 'Failed to delete VME bridge'));
+    }
+  }
+
+  async function testBridge(b: VMEBridge) {
+    testingBridgeId = b.id;
+    try {
+      const { data } = await api.post(`/hardware/caen-vme-bridges/${b.id}/test`);
+      if (data.success) {
+        toast.success(`Connected: link ${data.link}, FW ${data.fw_release}, driver ${data.driver_release}, rotary switches 0x${data.rotary_switches.toString(16).padStart(4, '0')}`);
+      } else {
+        toast.error(data.error || 'Connection test failed');
+      }
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Connection test failed');
+    } finally {
+      testingBridgeId = null;
+    }
+  }
+
+  async function systemResetBridge(b: VMEBridge) {
+    if (!confirm(`Assert SYSRES (system reset) on the VME crate via bridge "${b.name}" (link ${b.link})? This will reset all boards in the crate.`)) return;
+    resettingBridgeId = b.id;
+    try {
+      const { data } = await api.post(`/hardware/caen-vme-bridges/${b.id}/system_reset`);
+      if (data.success) {
+        toast.success(`SYSRES asserted on bridge "${b.name}"`);
+      } else {
+        toast.error(data.error || 'System reset failed');
+      }
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'System reset failed');
+    } finally {
+      resettingBridgeId = null;
+    }
+  }
+
+  async function scanBridges() {
+    showScanBridgeModal = true;
+    scanningBridges = true;
+    scannedBridges = [];
+    try {
+      const { data } = await api.post('/hardware/caen-vme-bridges/scan');
+      scannedBridges = data.devices ?? [];
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'VME bridge scan failed');
+    } finally {
+      scanningBridges = false;
+    }
+  }
+
+  function useScannedBridge(bridge: { link: number }) {
+    newBridge.link = bridge.link;
+    showScanBridgeModal = false;
+    showNewBridgeModal = true;
   }
 </script>
 
@@ -387,6 +535,13 @@
                 <button class="btn btn-ghost btn-sm" onclick={() => testDigitizer(d)} disabled={testingDigitizerId === d.id}>
                   {testingDigitizerId === d.id ? 'Testing...' : 'Test'}
                 </button>
+                <button class="btn btn-ghost btn-sm" title="Reset to defaults" aria-label="Reset to defaults" onclick={() => resetDigitizer(d)} disabled={resettingDigitizerId === d.id}>
+                  {#if resettingDigitizerId === d.id}
+                    <span class="loading loading-spinner loading-xs"></span>
+                  {:else}
+                    <Zap class="size-4" />
+                  {/if}
+                </button>
                 <button class="btn btn-ghost btn-sm" onclick={() => openEditDigitizerModal(d)}>
                   <Pencil class="size-4" />
                 </button>
@@ -398,6 +553,68 @@
           {:else}
             <tr>
               <td colspan="9" class="text-center py-8 text-base-content/50">No digitizers configured.</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="card bg-base-200 mt-6">
+  <div class="card-body">
+    <div class="flex items-center justify-between">
+      <h2 class="card-title text-xl">CAEN VME Bridges</h2>
+      <div class="flex gap-2">
+        <button class="btn btn-outline btn-sm" onclick={scanBridges} disabled={scanningBridges}>
+          {scanningBridges ? 'Scanning...' : 'Scan Connected Bridges'}
+        </button>
+        <button class="btn btn-primary btn-sm" onclick={() => { showNewBridgeModal = true; }}>
+          <Plus class="size-4" /> New Bridge
+        </button>
+      </div>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Name</th>
+            <th>Link</th>
+            <th>Comment</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each bridges as b}
+            <tr>
+              <td>{b.id}</td>
+              <td>{b.name}</td>
+              <td>{b.link}</td>
+              <td class="max-w-40 truncate">{b.comment}</td>
+              <td class="flex gap-1 items-center">
+                <button class="btn btn-ghost btn-sm" onclick={() => testBridge(b)} disabled={testingBridgeId === b.id}>
+                  {testingBridgeId === b.id ? 'Testing...' : 'Test'}
+                </button>
+                <button class="btn btn-ghost btn-sm" title="Assert SYSRES on crate" aria-label="System reset" onclick={() => systemResetBridge(b)} disabled={resettingBridgeId === b.id}>
+                  {#if resettingBridgeId === b.id}
+                    <span class="loading loading-spinner loading-xs"></span>
+                  {:else}
+                    <Zap class="size-4" />
+                  {/if}
+                </button>
+                <button class="btn btn-ghost btn-sm" onclick={() => openEditBridgeModal(b)}>
+                  <Pencil class="size-4" />
+                </button>
+                <button class="btn btn-ghost btn-sm text-error" onclick={() => deleteBridge(b)}>
+                  <Trash2 class="size-4" />
+                </button>
+              </td>
+            </tr>
+          {:else}
+            <tr>
+              <td colspan="5" class="text-center py-8 text-base-content/50">No VME bridges configured.</td>
             </tr>
           {/each}
         </tbody>
@@ -694,6 +911,124 @@
       </div>
     </div>
     <div class="modal-backdrop" onclick={() => { showScanDigitizerModal = false; }} onkeydown={() => { showScanDigitizerModal = false; }}></div>
+  </div>
+{/if}
+
+{#if showNewBridgeModal}
+  <div class="modal modal-open">
+    <div class="modal-box max-w-xl">
+      <h3 class="text-2xl font-bold mb-4">New VME Bridge</h3>
+
+      <div class="flex flex-col gap-4">
+        <label class="form-control flex flex-col">
+          <span class="label-text">Name</span>
+          <input type="text" class="input input-bordered" bind:value={newBridge.name} placeholder="e.g. V1718 Main Crate" />
+        </label>
+
+        <label class="form-control flex flex-col">
+          <span class="label-text">USB Link</span>
+          <input type="number" min="0" class="input input-bordered" bind:value={newBridge.link} />
+        </label>
+
+        <label class="form-control flex flex-col">
+          <span class="label-text">Comment</span>
+          <textarea class="textarea textarea-bordered" bind:value={newBridge.comment} placeholder="Optional notes"></textarea>
+        </label>
+      </div>
+
+      <div class="modal-action">
+        <button class="btn" onclick={() => { showNewBridgeModal = false; resetBridgeForm(); }}>Cancel</button>
+        <button class="btn btn-primary" onclick={createBridge} disabled={creatingBridge}>
+          {creatingBridge ? 'Creating...' : 'Create'}
+        </button>
+      </div>
+    </div>
+    <div class="modal-backdrop" onclick={() => { showNewBridgeModal = false; resetBridgeForm(); }} onkeydown={() => { showNewBridgeModal = false; resetBridgeForm(); }}></div>
+  </div>
+{/if}
+
+{#if showEditBridgeModal}
+  <div class="modal modal-open">
+    <div class="modal-box max-w-xl">
+      <h3 class="text-2xl font-bold mb-4">Edit VME Bridge</h3>
+
+      <div class="flex flex-col gap-4">
+        <label class="form-control flex flex-col">
+          <span class="label-text">Name</span>
+          <input type="text" class="input input-bordered" bind:value={editBridge.name} />
+        </label>
+
+        <label class="form-control flex flex-col">
+          <span class="label-text">USB Link</span>
+          <input type="number" min="0" class="input input-bordered" bind:value={editBridge.link} />
+        </label>
+
+        <label class="form-control flex flex-col">
+          <span class="label-text">Comment</span>
+          <textarea class="textarea textarea-bordered" bind:value={editBridge.comment}></textarea>
+        </label>
+      </div>
+
+      <div class="modal-action">
+        <button class="btn" onclick={() => { showEditBridgeModal = false; }}>Cancel</button>
+        <button class="btn btn-primary" onclick={updateBridge} disabled={updatingBridge}>
+          {updatingBridge ? 'Saving...' : 'Save'}
+        </button>
+      </div>
+    </div>
+    <div class="modal-backdrop" onclick={() => { showEditBridgeModal = false; }} onkeydown={() => { showEditBridgeModal = false; }}></div>
+  </div>
+{/if}
+
+{#if showScanBridgeModal}
+  <div class="modal modal-open">
+    <div class="modal-box max-w-xl">
+      <h3 class="text-2xl font-bold mb-4">Connected VME Bridges</h3>
+
+      {#if scannedBridges.length > 0}
+        <div class="overflow-x-auto">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Link</th>
+                <th>Firmware</th>
+                <th>Driver</th>
+                <th>Rotary Switches</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each scannedBridges as bridge}
+                <tr>
+                  <td>{bridge.link}</td>
+                  <td>{bridge.fw_release}</td>
+                  <td>{bridge.driver_release}</td>
+                  <td>0x{bridge.rotary_switches.toString(16).padStart(4, '0')}</td>
+                  <td>
+                    <button class="btn btn-primary btn-sm" onclick={() => useScannedBridge(bridge)}>
+                      Use this link
+                    </button>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        <p class="text-sm mt-2 text-base-content/60">Pick a bridge to prefill its link in the new bridge form.</p>
+      {:else if scanningBridges}
+        <div class="flex flex-col items-center gap-3 py-6">
+          <span class="loading loading-spinner loading-lg"></span>
+          <p class="text-base-content/60">Scanning connected bridges...</p>
+        </div>
+      {:else}
+        <p class="text-base-content/60">No bridges found. Check power and the USB cable, then try again.</p>
+      {/if}
+
+      <div class="modal-action">
+        <button class="btn" onclick={() => { showScanBridgeModal = false; }}>Close</button>
+      </div>
+    </div>
+    <div class="modal-backdrop" onclick={() => { showScanBridgeModal = false; }} onkeydown={() => { showScanBridgeModal = false; }}></div>
   </div>
 {/if}
 

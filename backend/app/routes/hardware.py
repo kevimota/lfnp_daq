@@ -16,10 +16,27 @@ from ..models.hardware import (
     CaenDigitizerUpdate,
     CaenDigitizerResponse,
     CaenDigitizerScan,
+    CaenVMEBridge,
+    CaenVMEBridgeCreate,
+    CaenVMEBridgeUpdate,
+    CaenVMEBridgeResponse,
 )
 from ..models.daq import DAQConfiguration
 
 router = APIRouter(prefix="/hardware", dependencies=[Depends(get_current_user)], tags=["Hardware"])
+
+
+async def _post_daq(path: str, payload: dict):
+    import httpx
+
+    url = f"{config.DAQ_URL}/daq{path}"
+    async with httpx.AsyncClient(
+        timeout=60, verify=False, headers=config.DAQ_HEADERS
+    ) as client:
+        resp = await client.post(url, json=payload)
+        if resp.status_code != 200:
+            raise HTTPException(status_code=resp.status_code, detail=resp.text)
+        return resp.json()
 
 
 @router.post("/caen-ps", response_model=CaenPSResponse)
@@ -140,31 +157,88 @@ async def test_caen_digitizer(digitizer_id: int, session: SessionDep):
     if not digitizer:
         raise HTTPException(status_code=404, detail="Digitizer not found")
 
-    import httpx
+    return await _post_daq("/digitizers/test", {"digitizer_id": digitizer_id})
 
-    daq_url = config.DAQ_URL
-    url = f"{daq_url}/daq/digitizers/test"
-    async with httpx.AsyncClient(
-        timeout=60, verify=False, headers=config.DAQ_HEADERS
-    ) as client:
-        resp = await client.post(url, json={"digitizer_id": digitizer_id})
-        if resp.status_code != 200:
-            raise HTTPException(status_code=resp.status_code, detail=resp.text)
-        return resp.json()
+
+@router.post("/caen-digitizers/{digitizer_id}/reset")
+async def reset_caen_digitizer(digitizer_id: int, session: SessionDep):
+    digitizer = session.get(CaenDigitizer, digitizer_id)
+    if not digitizer:
+        raise HTTPException(status_code=404, detail="Digitizer not found")
+
+    return await _post_daq("/digitizers/reset", {"digitizer_id": digitizer_id})
 
 
 @router.post("/caen-digitizers/scan")
 async def scan_caen_digitizers(
     payload: CaenDigitizerScan,
 ):
-    import httpx
+    return await _post_daq("/digitizers/scan", payload.model_dump())
 
-    daq_url = config.DAQ_URL
-    url = f"{daq_url}/daq/digitizers/scan"
-    async with httpx.AsyncClient(
-        timeout=60, verify=False, headers=config.DAQ_HEADERS
-    ) as client:
-        resp = await client.post(url, json=payload.model_dump())
-        if resp.status_code != 200:
-            raise HTTPException(status_code=resp.status_code, detail=resp.text)
-        return resp.json()
+
+@router.post("/caen-vme-bridges", response_model=CaenVMEBridgeResponse)
+def create_caen_vme_bridge(bridge: CaenVMEBridgeCreate, session: SessionDep):
+    db_bridge = CaenVMEBridge(**bridge.model_dump())
+    session.add(db_bridge)
+    session.commit()
+    session.refresh(db_bridge)
+    return db_bridge
+
+
+@router.get("/caen-vme-bridges", response_model=List[CaenVMEBridgeResponse])
+def list_caen_vme_bridges(session: SessionDep):
+    return session.exec(select(CaenVMEBridge)).all()
+
+
+@router.get("/caen-vme-bridges/{bridge_id}", response_model=CaenVMEBridgeResponse)
+def get_caen_vme_bridge(bridge_id: int, session: SessionDep):
+    bridge = session.get(CaenVMEBridge, bridge_id)
+    if not bridge:
+        raise HTTPException(status_code=404, detail="VME bridge not found")
+    return bridge
+
+
+@router.put("/caen-vme-bridges/{bridge_id}", response_model=CaenVMEBridgeResponse)
+def update_caen_vme_bridge(bridge_id: int, update: CaenVMEBridgeUpdate, session: SessionDep):
+    bridge = session.get(CaenVMEBridge, bridge_id)
+    if not bridge:
+        raise HTTPException(status_code=404, detail="VME bridge not found")
+    for field, value in update.model_dump(exclude_unset=True).items():
+        setattr(bridge, field, value)
+    session.add(bridge)
+    session.commit()
+    session.refresh(bridge)
+    return bridge
+
+
+@router.delete("/caen-vme-bridges/{bridge_id}")
+def delete_caen_vme_bridge(bridge_id: int, session: SessionDep):
+    bridge = session.get(CaenVMEBridge, bridge_id)
+    if not bridge:
+        raise HTTPException(status_code=404, detail="VME bridge not found")
+    session.delete(bridge)
+    session.commit()
+    return {"success": True, "message": "VME bridge deleted"}
+
+
+@router.post("/caen-vme-bridges/scan")
+async def scan_caen_vme_bridges():
+    return await _post_daq("/vme/scan", {})
+
+
+@router.post("/caen-vme-bridges/{bridge_id}/test")
+async def test_caen_vme_bridge(bridge_id: int, session: SessionDep):
+    bridge = session.get(CaenVMEBridge, bridge_id)
+    if not bridge:
+        raise HTTPException(status_code=404, detail="VME bridge not found")
+
+    return await _post_daq("/vme/test", {"link": bridge.link})
+
+
+@router.post("/caen-vme-bridges/{bridge_id}/system_reset")
+async def system_reset_caen_vme_bridge(bridge_id: int, session: SessionDep):
+    bridge = session.get(CaenVMEBridge, bridge_id)
+    if not bridge:
+        raise HTTPException(status_code=404, detail="VME bridge not found")
+
+    return await _post_daq("/vme/system_reset", {"link": bridge.link})
