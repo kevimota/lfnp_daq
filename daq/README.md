@@ -90,6 +90,10 @@ All HTTP endpoints require `X-DAQ-Key: <DAQ_API_KEY>`. The backend adds it.
 | POST | `/daq/digitizers/test` | Open one digitizer (`digitizer_id`). |
 | POST | `/daq/digitizers/reset` | Reset one digitizer to defaults (`digitizer_id`). |
 | POST | `/daq/digitizers/scan` | Enumerate devices (`connection_type`, `conet_node`, `vme_base_address`). |
+| POST | `/daq/detector/apply` | Apply per-channel voltage targets with LV/HV ordering and ramp wait. |
+| POST | `/daq/detector/off` | Ramp channels to zero, then power them off (HV first). |
+| POST | `/daq/detector/status` | Read VSet/VMon/ISet/IMon and status for a channel list. |
+| POST | `/daq/detector/limits` | Read VMax/IMax for a channel list. |
 | POST | `/daq/vme/scan` | Enumerate V1718 bridges on links 0–19. |
 | POST | `/daq/vme/test` | Open one bridge (`link`). |
 | POST | `/daq/vme/system_reset` | Assert SYSRES on the crate behind one bridge (`link`). |
@@ -113,6 +117,32 @@ curl -OJ -H "X-DAQ-Key: $KEY" $DAQ/daq/runs/12/download
 
 The backend proxies all of these and adds browser authentication, so users
 normally never call the DAQ directly.
+
+## Detector control
+
+The detector endpoints are used by the backend for the Detectors page. They are
+independent of scans: each request carries the channel list, nothing is read
+from the detector tables.
+
+- `apply` validates every target against the channel `VMax` before writing
+  anything, sets the target, switches the output on, then polls until the ramps
+  finish (or `DETECTOR_RAMP_TIMEOUT_SECONDS`, default 300 s). A channel is only
+  reported `done` when it is no longer ramping and its measured value is within
+  tolerance of the target.
+- Going to Working applies LV first, then HV. Going to Standby applies HV first,
+  then LV. If a group does not reach its targets, the next group is not applied.
+- Each channel result is returned separately (`done`, `error`, `tripped`,
+  `timeout`). Nothing is rolled back automatically.
+- `off` ramps targets to zero, waits, then switches `Pw` off. Even on a ramp
+  timeout the channel is switched off and the warning is returned.
+- `status` and `limits` are read-only.
+
+Ramp polling settings:
+
+| Variable | Description |
+|---|---|
+| `DETECTOR_RAMP_POLL_SECONDS` | Status poll interval (default `2`). |
+| `DETECTOR_RAMP_TIMEOUT_SECONDS` | Maximum wait per group (default `300`). |
 
 ## CAEN setup
 

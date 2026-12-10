@@ -10,6 +10,7 @@ results, and managing sensors and users.
 - [Scans](scans.md) — the run list and the New Scan form.
 - [Scan detail](scan-detail.md) — monitor, log, edit, and download a run.
 - [Hardware](hardware.md) — register power supplies and digitizers.
+- [Detectors](detectors.md) — group HV/LV channels and switch between Standby and Working.
 - [VME modules](vme.md) — drivers for the V1718 bridge, V965 QDC, and V1190/V1290 TDCs.
 - [Sensors](sensors.md) — browse sensor history and send ESP32 data.
 - [Administration](administration.md) — settings, users, and your profile.
@@ -67,6 +68,7 @@ possible.
 | **Overview** | `/` | Dashboard: sensor charts, running scans, power supplies, recent runs, system health, disk usage. |
 | **Scans** | `/scans` | List of all runs and the **New Scan** form. |
 | **Hardware** | `/hardware` | Register CAEN power supplies and digitizers. |
+| **Detectors** | `/detectors` | Group HV/LV channels and switch them between Standby and Working. |
 | **Sensors** | `/sensors` | Browse sensor history and charts. |
 | **Help** | `/help` | This guide. |
 

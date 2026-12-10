@@ -262,6 +262,51 @@ curl -X POST http://localhost:8000/hardware/caen-digitizers/scan \
   -d '{"connection_type":0,"conet_node":0,"vme_base_address":0}'
 ```
 
+### Detectors
+
+Detectors group power-supply channels and hold a standby and working setpoint
+per channel. All endpoints require a logged-in user; any user may configure and
+operate detectors.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/detectors` | List detectors with their channels. |
+| POST | `/detectors` | Create a detector, optionally with channels. |
+| GET | `/detectors/{id}` | Get one detector. |
+| PUT | `/detectors/{id}` | Update name, description, notes. |
+| DELETE | `/detectors/{id}` | Delete the detector and its channels. |
+| POST | `/detectors/{id}/channels` | Attach a channel. |
+| PUT | `/detectors/{id}/channels/{channel_id}` | Update a channel. |
+| DELETE | `/detectors/{id}/channels/{channel_id}` | Detach a channel. |
+| POST | `/detectors/{id}/apply` | Apply `{"state": "standby"}` or `{"state": "working"}`. |
+| POST | `/detectors/{id}/off` | Ramp to zero and power off every channel. |
+| GET | `/detectors/{id}/status` | Live per-channel values and derived detector state. |
+
+Channel body:
+
+```json
+{
+  "power_supply_id": 1,
+  "slot": 0,
+  "channel": 0,
+  "kind": "hv",
+  "label": "Drift",
+  "standby_value": 0,
+  "working_value": 300,
+  "unit": "V"
+}
+```
+
+A physical channel `(power_supply_id, slot, channel)` can belong to one detector
+only. Setpoints are validated against the channel's `VMax` (read from the DAQ)
+when saving and again right before applying. Saving configuration never changes
+the hardware; only `apply` and `off` do. Deleting a power supply leaves detector
+channels in place marked `is_orphaned`, so they show as unusable until edited.
+
+`GET /detectors/{id}/status` returns per channel `vset`, `vmon`, `iset`, `imon`,
+`is_on`, `ramping`, `tripped`, `status_raw`, plus a detector `state` of
+`standby`, `working`, `ramping`, `mixed`, `error`, or `unknown`.
+
 ### Sensors
 
 Sensor writes require the shared key; reads are public.
@@ -324,6 +369,8 @@ writes run status.
 | `user` | Accounts, hashed passwords, admin/active flags. |
 | `caen_ps` | Power supplies: name, system type, link type, argument, credentials. |
 | `caen_digitizer` | Digitizers: name, board model, connection type, argument, node, VME base, comment. |
+| `detector` | Detector name, description, notes, timestamps. |
+| `detector_channel` | Detector FK, physical power supply/slot/channel, HV/LV kind, label, standby/working value, unit, orphaned flag. |
 | `daq_configuration` | Scan configuration and all digitizer/trigger fields. |
 | `daq_runs` | Run status, label, comments, timestamps, data path, configuration FK. |
 | `sensor_data` | Sensor name, JSONB payload, timestamp. |
