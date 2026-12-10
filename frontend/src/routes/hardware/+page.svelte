@@ -319,7 +319,7 @@
   let resettingBridgeId: number | null = $state(null);
   let showScanBridgeModal = $state(false);
   let scanningBridges = $state(false);
-  let scannedBridges: { link: number; fw_release: string; driver_release: string }[] = $state([]);
+  let scannedBridges: { link: number; fw_release: string; driver_release: string; rotary_switches: number }[] = $state([]);
 
   let newBridge = $state({ name: '', link: 0, comment: '' });
   let editBridge = $state({ id: 0, name: '', link: 0, comment: '' });
@@ -383,7 +383,7 @@
     try {
       const { data } = await api.post(`/hardware/caen-vme-bridges/${b.id}/test`);
       if (data.success) {
-        toast.success(`Connected: link ${data.link}, FW ${data.fw_release}, driver ${data.driver_release}`);
+        toast.success(`Connected: link ${data.link}, FW ${data.fw_release}, driver ${data.driver_release}, rotary switches 0x${data.rotary_switches.toString(16).padStart(4, '0')}`);
       } else {
         toast.error(data.error || 'Connection test failed');
       }
@@ -993,6 +993,7 @@
                 <th>Link</th>
                 <th>Firmware</th>
                 <th>Driver</th>
+                <th>Rotary Switches</th>
                 <th></th>
               </tr>
             </thead>
@@ -1002,6 +1003,7 @@
                   <td>{bridge.link}</td>
                   <td>{bridge.fw_release}</td>
                   <td>{bridge.driver_release}</td>
+                  <td>0x{bridge.rotary_switches.toString(16).padStart(4, '0')}</td>
                   <td>
                     <button class="btn btn-primary btn-sm" onclick={() => useScannedBridge(bridge)}>
                       Use this link

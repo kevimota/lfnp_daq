@@ -41,7 +41,8 @@ base address, and comment.
 The table shows name, USB link, and comment.
 
 - **New Bridge / Edit** — name, USB link, and a comment.
-- **Test** — opens the bridge and reports firmware and driver releases.
+- **Test** — opens the bridge and reports firmware/driver releases and the
+  rotary-switch setting.
 - **Reset** (Zap icon) — asserts SYSRES on the VME crate. This resets every
   board in the crate; it asks for confirmation first.
 - **Scan Connected Bridges** — enumerates V1718 bridges on links 0–19 and lets
