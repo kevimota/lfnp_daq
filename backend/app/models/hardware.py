@@ -89,3 +89,31 @@ class CaenDigitizerScan(SQLModel):
     connection_type: int = 0
     conet_node: int = 0
     vme_base_address: int = 0
+
+
+class CaenVMEBridge(SQLModel, table=True):
+    __tablename__ = "caen_vme_bridge"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str
+    link: int
+    comment: str = Field(default="")
+
+
+class CaenVMEBridgeCreate(SQLModel):
+    name: str
+    link: int
+    comment: str = ""
+
+
+class CaenVMEBridgeUpdate(SQLModel):
+    name: str | None = None
+    link: int | None = None
+    comment: str | None = None
+
+
+class CaenVMEBridgeResponse(SQLModel):
+    id: int
+    name: str
+    link: int
+    comment: str

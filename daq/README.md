@@ -88,7 +88,11 @@ All HTTP endpoints require `X-DAQ-Key: <DAQ_API_KEY>`. The backend adds it.
 | GET | `/daq/runs/{id}/download` | Download the run ZIP (cached). |
 | GET | `/daq/storage` | Disk usage of `/data/daq`. |
 | POST | `/daq/digitizers/test` | Open one digitizer (`digitizer_id`). |
+| POST | `/daq/digitizers/reset` | Reset one digitizer to defaults (`digitizer_id`). |
 | POST | `/daq/digitizers/scan` | Enumerate devices (`connection_type`, `conet_node`, `vme_base_address`). |
+| POST | `/daq/vme/scan` | Enumerate V1718 bridges on links 0–19. |
+| POST | `/daq/vme/test` | Open one bridge (`link`). |
+| POST | `/daq/vme/system_reset` | Assert SYSRES on the crate behind one bridge (`link`). |
 | WS | `/ws/{id}` | Live data for one run. Requires the `x-daq-key` header. |
 
 Examples:

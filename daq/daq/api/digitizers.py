@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from ..hardware.digitizer_interface import test_connection_by_id
+from ..hardware.digitizer_interface import reset_digitizer_by_id, test_connection_by_id
 
 router = APIRouter()
 
@@ -8,6 +8,11 @@ router = APIRouter()
 @router.post("/digitizers/test")
 async def test_digitizer(req: dict):
     return test_connection_by_id(int(req["digitizer_id"]))
+
+
+@router.post("/digitizers/reset")
+async def reset_digitizer(req: dict):
+    return reset_digitizer_by_id(int(req["digitizer_id"]))
 
 
 @router.post("/digitizers/scan")

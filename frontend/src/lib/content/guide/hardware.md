@@ -27,10 +27,25 @@ base address, and comment.
   a comment.
 - **Test** — opens the device and reports the model, serial number, and link
   used, or an error hint.
-- **Scan Connected Digitizers** — enumerates devices on links 0–9 and lets you
+- **Reset** (Zap icon) — resets the digitizer to factory defaults. This stops
+  any active acquisition and discards its current configuration; it asks for
+  confirmation first.
+- **Scan Connected Digitizers** — enumerates devices on links 0–19 and lets you
   copy a detected link into a new digitizer.
 - **Delete** — removes the digitizer and unlinks it from configurations.
 
 ![Digitizer table.](../help-assets/hardware-digitizer.png)
+
+## CAEN VME bridges
+
+The table shows name, USB link, and comment.
+
+- **New Bridge / Edit** — name, USB link, and a comment.
+- **Test** — opens the bridge and reports firmware and driver releases.
+- **Reset** (Zap icon) — asserts SYSRES on the VME crate. This resets every
+  board in the crate; it asks for confirmation first.
+- **Scan Connected Bridges** — enumerates V1718 bridges on links 0–19 and lets
+  you copy a detected link into a new bridge.
+- **Delete** — removes the bridge.
 
 Registered hardware is used when creating a scan; see [Scans](scans.md).
