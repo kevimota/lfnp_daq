@@ -388,7 +388,6 @@ async def apply_detector_state(
     return await _daq_post(
         "/daq/detector/apply",
         {"channels": targets, "direction": f"to_{payload.state}"},
-        timeout=900,
     )
 
 
@@ -405,9 +404,7 @@ async def switch_off_detector(detector_id: int, session: SessionDep):
         }
         for ch in channels
     ]
-    return await _daq_post(
-        "/daq/detector/off", {"channels": refs}, timeout=900
-    )
+    return await _daq_post("/daq/detector/off", {"channels": refs})
 
 
 @router.get("/{detector_id}/status")

@@ -22,21 +22,3 @@ def validate_setpoint(value: float, vmax: float | None) -> str | None:
         return f"target {value} exceeds SVMax {vmax}"
     return None
 
-
-def is_tripped(status: dict) -> bool:
-    return bool(
-        status.get("overcurrent")
-        or status.get("overvoltage")
-        or status.get("external_trip")
-    )
-
-
-def is_settled(measured: float, target: float) -> bool:
-    """Whether the measured value has reached the target within tolerance.
-
-    Used together with the ramping status bit: a channel that has just been
-    given a new setpoint can briefly report "not ramping" before the ramp
-    starts, so its measured value must also be close.
-    """
-    return abs(measured - target) <= max(1.0, abs(target) * 0.01)
-

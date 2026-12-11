@@ -256,8 +256,7 @@
 	async function runAction() {
 		if (!confirmAction) return;
 		const action = confirmAction;
-		// Close the dialog right away: the command keeps running in the
-		// background and the 3 s status poll shows the ramp.
+		// Close the dialog right away; the 3 s status poll shows the ramp.
 		confirmAction = null;
 		const request =
 			action === 'off'
@@ -268,7 +267,7 @@
 			if (data.success === false) {
 				toast.error(data.error || 'Some channels did not reach the target');
 			} else {
-				toast.success(action === 'off' ? 'Detector switched off' : `Detector sent to ${action}`);
+				toast.success(action === 'off' ? 'Power off started' : `Detector sent to ${action}`);
 			}
 		} catch (err) {
 			toast.error(formatApiError(err, 'Action failed'));
@@ -501,8 +500,7 @@
 					</table>
 				</div>
 				<p class="text-base-content/50 text-xs">
-					Live values poll every 3 seconds. Applying a state blocks until the channels finish
-					ramping or the DAQ reports a timeout.
+					Live values poll every 3 seconds.
 				</p>
 			</div>
 		</div>

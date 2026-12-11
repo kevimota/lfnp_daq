@@ -1,7 +1,3 @@
-import asyncio
-import os
-import time
-
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlmodel import select
@@ -9,14 +5,8 @@ from sqlmodel import select
 from caen_libs._caenhvwrappertypes import LinkType, SystemType
 
 from ..core.db import CaenPS, get_session
-from ..detector_logic import is_settled, is_tripped, kind_order, validate_setpoint
-from ..hardware import CaenPSInterface, is_transient_hv_error
-
-#: Interval between ramp-status polls and the total wait before a group is
-#: reported as not settled. The CAEN module keeps ramping at its own configured
-#: rate; polling never changes that rate.
-RAMP_POLL_SECONDS = float(os.getenv("DETECTOR_RAMP_POLL_SECONDS", "2"))
-RAMP_TIMEOUT_SECONDS = float(os.getenv("DETECTOR_RAMP_TIMEOUT_SECONDS", "300"))
+from ..detector_logic import kind_order, validate_setpoint
+from ..hardware import CaenPSInterface
 
 router = APIRouter()
 
@@ -81,73 +71,32 @@ def _result(channel, **extra) -> dict:
     }
 
 
-async def _apply_group(
-    interfaces, group, targets, timeout, power_on: bool = True
-) -> list[dict]:
-    """Set every target in one group, then wait for the ramps to settle.
+def _write_group(interfaces, group, targets, power_on: bool = True) -> list[dict]:
+    """Write one group of setpoints and power state.
 
-    Targets are assumed to be validated already. Each channel carries its own
-    result; the caller decides whether to continue to the next group.
+    The module ramps on its own; progress is visible through ``/detector/status``.
     """
-    results = [_result(ch, status="pending") for ch in group]
-    pending = set(range(len(group)))
-
-    for index, channel in enumerate(group):
-        iface = interfaces[channel.power_supply_id]
-        target = targets[index]
-        results[index]["target"] = target
+    results = []
+    for channel, target in zip(group, targets):
+        entry = _result(channel, target=target)
         try:
+            iface = interfaces[channel.power_supply_id]
+            if iface.device is None:
+                iface.connect()
             iset = getattr(channel, "iset_value", None)
             rup = getattr(channel, "rup_value", None)
             rdwn = getattr(channel, "rdwn_value", None)
             if iset is not None:
                 iface.set_current_limit(channel.slot, channel.channel, iset)
             if rup is not None or rdwn is not None:
-                iface.set_ramp_rates(
-                    channel.slot, channel.channel, rup, rdwn
-                )
+                iface.set_ramp_rates(channel.slot, channel.channel, rup, rdwn)
             iface.set_voltage(channel.slot, channel.channel, target)
             if power_on:
                 iface.power_on(channel.slot, channel.channel)
-            results[index]["status"] = "ramping"
+            entry["status"] = "sent"
         except Exception as exc:
-            results[index].update(status="error", error=str(exc))
-            pending.discard(index)
-
-    deadline = time.monotonic() + timeout
-    while pending:
-        for index in list(pending):
-            channel = group[index]
-            iface = interfaces[channel.power_supply_id]
-            try:
-                state = iface.read_channel_state(channel.slot, channel.channel)
-            except Exception as exc:
-                if is_transient_hv_error(exc):
-                    continue
-                results[index].update(status="error", error=str(exc))
-                pending.discard(index)
-                continue
-            results[index].update(state)
-            if is_tripped(state):
-                results[index]["status"] = "tripped"
-                pending.discard(index)
-            elif not state["ramping"] and is_settled(
-                state.get("vmon", 0), targets[index]
-            ):
-                results[index]["status"] = "done"
-                pending.discard(index)
-
-        if not pending:
-            break
-        if time.monotonic() >= deadline:
-            for index in pending:
-                results[index].update(
-                    status="timeout",
-                    error=f"still ramping after {timeout:g}s",
-                )
-            break
-        await asyncio.sleep(RAMP_POLL_SECONDS)
-
+            entry.update(status="error", error=str(exc))
+        results.append(entry)
     return results
 
 
@@ -173,10 +122,6 @@ def _validate_targets(interfaces, channels, targets) -> tuple[list[dict], bool]:
     return results, failed
 
 
-def _all_done(results: list[dict]) -> bool:
-    return all(item.get("status") == "done" for item in results)
-
-
 def _require_valid_kinds(channels) -> None:
     bad = sorted({ch.kind for ch in channels if ch.kind not in ("hv", "lv")})
     if bad:
@@ -195,8 +140,9 @@ async def apply_detector(req: ApplyRequest):
     interfaces = _interfaces({ch.power_supply_id for ch in req.channels})
     results: list[dict] = []
     try:
-        targets = [ch.target_value for ch in req.channels]
-        validation, failed = _validate_targets(interfaces, req.channels, targets)
+        validation, failed = _validate_targets(
+            interfaces, req.channels, [ch.target_value for ch in req.channels]
+        )
         if failed:
             return {
                 "success": False,
@@ -210,19 +156,17 @@ async def apply_detector(req: ApplyRequest):
             group = [ch for ch in req.channels if ch.kind == kind]
             if not group:
                 continue
-            group_results = await _apply_group(
-                interfaces,
-                group,
-                [ch.target_value for ch in group],
-                RAMP_TIMEOUT_SECONDS,
+            entries = _write_group(
+                interfaces, group, [ch.target_value for ch in group]
             )
-            results.extend(group_results)
-            if not _all_done(group_results):
+            results.extend(entries)
+            if any("error" in entry for entry in entries):
+                # Never raise high voltage on top of a failed LV write.
                 return {
                     "success": False,
                     "channels": results,
                     "error": (
-                        f"{kind.upper()} channels did not reach target; "
+                        f"{kind.upper()} channels could not be set; "
                         "the remaining group was not applied"
                     ),
                 }
@@ -246,24 +190,23 @@ async def off_detector(req: ChannelsRequest):
             group = [ch for ch in req.channels if ch.kind == kind]
             if not group:
                 continue
-            group_results = await _apply_group(
-                interfaces, group, [0.0 for _ in group], RAMP_TIMEOUT_SECONDS,
-                power_on=False,
+            entries = _write_group(
+                interfaces, group, [0.0 for _ in group], power_on=False
             )
-            for channel, result in zip(group, group_results):
-                try:
-                    interfaces[channel.power_supply_id].power_off(
-                        channel.slot, channel.channel
-                    )
-                    if "error" in result:
-                        result["warning"] = result.pop("error")
-                    result["status"] = "off"
-                except Exception as exc:
-                    result["status"] = "error"
-                    result["error"] = f"power off failed: {exc}"
-            results.extend(group_results)
+            for channel, entry in zip(group, entries):
+                if "error" not in entry:
+                    try:
+                        interfaces[channel.power_supply_id].power_off(
+                            channel.slot, channel.channel
+                        )
+                        entry["status"] = "off"
+                    except Exception as exc:
+                        entry.update(
+                            status="error", error=f"power off failed: {exc}"
+                        )
+                results.append(entry)
         return {
-            "success": all(item.get("status") == "off" for item in results),
+            "success": all("error" not in entry for entry in results),
             "channels": results,
         }
     finally:

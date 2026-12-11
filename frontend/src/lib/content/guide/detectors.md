@@ -82,19 +82,16 @@ Safety behaviour:
 
 - Every target is validated against SVMax again before it is written. An
   out-of-range value is refused and no channel is changed by that request.
-- Applying a state writes the optional `I0Set`/`RUp`/`RDWn` values that are
-  configured, sets each channel's target, switches the output on, and waits
-  until the measured value is within tolerance of the target.
-- The module's own ramp rates are used. The DAQ waits for the ramp to finish
-  and never jumps the voltage.
-- Going to **ON** applies LV channels first, then HV. Going to **Standby** or
-  **Off** applies HV first, then LV.
-- Each channel reports its own result. If the first group does not settle, the
-  next group is not applied, so high voltage is never raised on top of an LV
-  fault.
-- **Power Off** ramps channels to zero, then switches the output off. If a
-  channel does not settle in time it is still switched off and the warning is
-  reported.
+- Applying a state writes the targets and returns; there is nothing to wait
+  for. The live values poll shows the module ramping to each target.
+- The request writes the optional `I0Set`/`RUp`/`RDWn` values that are
+  configured, sets each channel's target and switches the output on.
+- The module's own ramp rates are used and the voltage is never jumped.
+- Going to **ON** writes LV channels first, then HV. Going to **Standby** or
+  **Off** writes HV first, then LV.
+- If an LV write fails, HV is not written, so high voltage is never raised on
+  top of an LV fault.
+- **Power Off** writes zero volts, then switches the output off.
 
 Setting a detector to Standby or ON does not create a scan. Use
 [Scans](scans.md) for data taking.
