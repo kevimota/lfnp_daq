@@ -161,6 +161,21 @@ def _check_setpoints(channels, limits) -> None:
                 )
 
 
+def _check_optional_values(channels) -> None:
+    """I0Set/RUp/RDWn are optional; only reject negative values."""
+    for channel in channels:
+        for field in ("iset_value", "rup_value", "rdwn_value"):
+            value = getattr(channel, field)
+            if value is not None and value < 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"{field} for slot {channel.slot} "
+                        f"channel {channel.channel} is negative"
+                    ),
+                )
+
+
 @router.get("", response_model=list[DetectorResponse])
 def list_detectors(session: SessionDep):
     detectors = session.exec(select(Detector).order_by(Detector.name)).all()
@@ -189,6 +204,7 @@ async def create_detector(payload: DetectorCreate, session: SessionDep):
                     detail="Duplicate channel in detector payload",
                 )
             seen.add(key)
+        _check_optional_values(payload.channels)
         _check_setpoints(payload.channels, await _limits_for(payload.channels))
 
     detector = Detector(
@@ -271,6 +287,7 @@ async def add_channel(
     _ensure_channel_free(
         payload.power_supply_id, payload.slot, payload.channel, session
     )
+    _check_optional_values([payload])
     _check_setpoints([payload], await _limits_for([payload]))
     channel = DetectorChannel(detector_id=detector_id, **payload.model_dump())
     session.add(channel)
@@ -305,6 +322,7 @@ async def update_channel(
         session,
         exclude_id=channel_id,
     )
+    _check_optional_values([merged])
     _check_setpoints([merged], await _limits_for([merged]))
 
     for field, value in data.items():
@@ -345,9 +363,9 @@ def _usable_channels(detector_id: int, session) -> list[DetectorChannel]:
 async def apply_detector_state(
     detector_id: int, payload: DetectorApplyRequest, session: SessionDep
 ):
-    if payload.state not in ("standby", "working"):
+    if payload.state not in ("standby", "on"):
         raise HTTPException(
-            status_code=400, detail="state must be 'standby' or 'working'"
+            status_code=400, detail="state must be 'standby' or 'on'"
         )
     _get_detector(detector_id, session)
     channels = _usable_channels(detector_id, session)
@@ -361,6 +379,9 @@ async def apply_detector_state(
             "channel": ch.channel,
             "kind": ch.kind,
             "target_value": getattr(ch, value_field),
+            "iset_value": ch.iset_value,
+            "rup_value": ch.rup_value,
+            "rdwn_value": ch.rdwn_value,
         }
         for ch in channels
     ]

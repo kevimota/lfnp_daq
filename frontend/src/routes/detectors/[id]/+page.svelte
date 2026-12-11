@@ -19,6 +19,9 @@
 		standby_value: number;
 		working_value: number;
 		unit: string;
+		iset_value: number | null;
+		rup_value: number | null;
+		rdwn_value: number | null;
 		is_orphaned: boolean;
 	}
 
@@ -53,7 +56,6 @@
 	let status = $state<DetectorStatus | null>(null);
 	let tab = $state<'configure' | 'control'>('configure');
 	let loading = $state(true);
-	let applying = $state(false);
 
 	let editingMeta = $state(false);
 	let meta = $state({ name: '', description: '', notes: '' });
@@ -70,23 +72,27 @@
 		label: '',
 		standby_value: 0,
 		working_value: 0,
-		unit: 'V'
+		unit: 'V',
+		iset_value: null as number | null,
+		rup_value: null as number | null,
+		rdwn_value: null as number | null
 	});
 
-	let confirmAction = $state<'standby' | 'working' | 'off' | null>(null);
+	let confirmAction = $state<'standby' | 'on' | 'off' | null>(null);
 
 	let statusTimer: ReturnType<typeof setInterval> | undefined;
 
 	function stateBadge(state: string | undefined) {
 		const map: Record<string, string> = {
+			on: 'badge-success',
 			standby: 'badge-neutral',
-			working: 'badge-success',
+			off: 'badge-neutral',
 			ramping: 'badge-info',
-			mixed: 'badge-warning',
+			trip: 'badge-error',
 			error: 'badge-error',
-			unknown: 'badge-ghost'
+			undefined: 'badge-warning'
 		};
-		return map[state ?? 'unknown'] ?? 'badge-ghost';
+		return map[state ?? 'undefined'] ?? 'badge-ghost';
 	}
 
 	function channelBadge(channel: LiveChannel) {
@@ -126,7 +132,6 @@
 	}
 
 	async function fetchStatus() {
-		if (applying) return;
 		try {
 			const { data } = await api.get(`/detectors/${detectorId}/status`);
 			status = data;
@@ -175,7 +180,10 @@
 			label: '',
 			standby_value: 0,
 			working_value: 0,
-			unit: 'V'
+			unit: 'V',
+			iset_value: null,
+			rup_value: null,
+			rdwn_value: null
 		};
 		showChannelModal = true;
 	}
@@ -190,7 +198,10 @@
 			label: channel.label,
 			standby_value: channel.standby_value,
 			working_value: channel.working_value,
-			unit: channel.unit
+			unit: channel.unit,
+			iset_value: channel.iset_value,
+			rup_value: channel.rup_value,
+			rdwn_value: channel.rdwn_value
 		};
 		showChannelModal = true;
 	}
@@ -205,7 +216,10 @@
 			label: channelForm.label,
 			standby_value: channelForm.standby_value,
 			working_value: channelForm.working_value,
-			unit: channelForm.unit
+			unit: channelForm.unit,
+			iset_value: channelForm.iset_value,
+			rup_value: channelForm.rup_value,
+			rdwn_value: channelForm.rdwn_value
 		};
 		try {
 			if (channelForm.id === null) {
@@ -242,12 +256,15 @@
 	async function runAction() {
 		if (!confirmAction) return;
 		const action = confirmAction;
-		applying = true;
+		// Close the dialog right away: the command keeps running in the
+		// background and the 3 s status poll shows the ramp.
+		confirmAction = null;
+		const request =
+			action === 'off'
+				? api.post(`/detectors/${detectorId}/off`)
+				: api.post(`/detectors/${detectorId}/apply`, { state: action });
 		try {
-			const { data } =
-				action === 'off'
-					? await api.post(`/detectors/${detectorId}/off`)
-					: await api.post(`/detectors/${detectorId}/apply`, { state: action });
+			const { data } = await request;
 			if (data.success === false) {
 				toast.error(data.error || 'Some channels did not reach the target');
 			} else {
@@ -256,8 +273,6 @@
 		} catch (err) {
 			toast.error(formatApiError(err, 'Action failed'));
 		} finally {
-			applying = false;
-			confirmAction = null;
 			await fetchStatus();
 		}
 	}
@@ -267,7 +282,7 @@
 			? 'Switch off detector'
 			: confirmAction === 'standby'
 				? 'Go to Standby'
-				: 'Go to Working'
+				: 'Go to ON'
 	);
 </script>
 
@@ -366,7 +381,7 @@
 								<th>Power supply</th>
 								<th>Slot / Ch</th>
 								<th>Standby</th>
-								<th>Working</th>
+								<th>ON</th>
 								<th>Unit</th>
 								<th></th>
 							</tr>
@@ -424,25 +439,13 @@
 						{/if}
 					</div>
 					<div class="flex gap-2">
-						<button
-							class="btn btn-neutral btn-sm"
-							onclick={() => (confirmAction = 'standby')}
-							disabled={applying}
-						>
+						<button class="btn btn-neutral btn-sm" onclick={() => (confirmAction = 'standby')}>
 							Go to Standby
 						</button>
-						<button
-							class="btn btn-success btn-sm"
-							onclick={() => (confirmAction = 'working')}
-							disabled={applying}
-						>
-							Go to Working
+						<button class="btn btn-success btn-sm" onclick={() => (confirmAction = 'on')}>
+							Go to ON
 						</button>
-						<button
-							class="btn btn-error btn-sm"
-							onclick={() => (confirmAction = 'off')}
-							disabled={applying}
-						>
+						<button class="btn btn-error btn-sm" onclick={() => (confirmAction = 'off')}>
 							Power Off
 						</button>
 					</div>
@@ -604,7 +607,7 @@
 						/>
 					</label>
 					<label class="form-control flex flex-col">
-						<span class="label-text">Working value</span>
+						<span class="label-text">ON value</span>
 						<input
 							type="number"
 							step="0.1"
@@ -616,8 +619,50 @@
 				</div>
 				<p class="text-base-content/50 text-xs">
 					Saving only stores the values. It does not change the hardware. Setpoints are checked
-					against the channel's VMax.
+					against the channel's SVMax.
 				</p>
+				<details class="collapse-arrow border-base-300 collapse border">
+					<summary class="collapse-title font-semibold">Advanced (optional)</summary>
+					<div class="collapse-content grid grid-cols-3 gap-4">
+						<label class="form-control flex flex-col">
+							<span class="label-text">I0Set trip current</span>
+							<input
+								type="number"
+								step="0.1"
+								min="0"
+								class="input input-bordered"
+								bind:value={channelForm.iset_value}
+								placeholder="leave empty to keep"
+							/>
+						</label>
+						<label class="form-control flex flex-col">
+							<span class="label-text">Ramp up (RUp)</span>
+							<input
+								type="number"
+								step="0.1"
+								min="0"
+								class="input input-bordered"
+								bind:value={channelForm.rup_value}
+								placeholder="leave empty to keep"
+							/>
+						</label>
+						<label class="form-control flex flex-col">
+							<span class="label-text">Ramp down (RDWn)</span>
+							<input
+								type="number"
+								step="0.1"
+								min="0"
+								class="input input-bordered"
+								bind:value={channelForm.rdwn_value}
+								placeholder="leave empty to keep"
+							/>
+						</label>
+						<p class="text-base-content/50 col-span-3 text-xs">
+							These are written to the hardware on every apply. Empty means "leave the hardware
+							value unchanged".
+						</p>
+					</div>
+				</details>
 			</div>
 			<div class="modal-action">
 				<button class="btn" onclick={() => (showChannelModal = false)}>Cancel</button>
@@ -636,7 +681,7 @@
 			<h3 class="mb-2 text-2xl font-bold">{actionTitle}</h3>
 			<p class="text-base-content/60 mb-4 text-sm">
 				These channels will change. High voltage ordering is applied by the DAQ (LV first when going
-				to Working, HV first when going to Standby or Off).
+				to ON, HV first when going to Standby or Off).
 			</p>
 			<div class="overflow-x-auto">
 				<table class="table-sm table">
@@ -667,22 +712,19 @@
 			</div>
 			<p class="text-warning mt-3 text-xs">This changes the physical power-supply outputs.</p>
 			<div class="modal-action">
-				<button class="btn" onclick={() => (confirmAction = null)} disabled={applying}
-					>Cancel</button
-				>
+				<button class="btn" onclick={() => (confirmAction = null)}>Cancel</button>
 				<button
 					class="btn {confirmAction === 'off' ? 'btn-error' : 'btn-primary'}"
 					onclick={runAction}
-					disabled={applying}
 				>
-					{applying ? 'Applying...' : 'Confirm'}
+					Confirm
 				</button>
 			</div>
 		</div>
 		<div
 			class="modal-backdrop"
 			onclick={() => {
-				if (!applying) confirmAction = null;
+				confirmAction = null;
 			}}
 		></div>
 	</div>

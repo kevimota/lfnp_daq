@@ -32,14 +32,15 @@
 
 	function stateBadge(state: string | undefined) {
 		const map: Record<string, string> = {
+			on: 'badge-success',
 			standby: 'badge-neutral',
-			working: 'badge-success',
+			off: 'badge-neutral',
 			ramping: 'badge-info',
-			mixed: 'badge-warning',
+			trip: 'badge-error',
 			error: 'badge-error',
-			unknown: 'badge-ghost'
+			undefined: 'badge-warning'
 		};
-		return map[state ?? 'unknown'] ?? 'badge-ghost';
+		return map[state ?? 'undefined'] ?? 'badge-ghost';
 	}
 
 	async function fetchDetectors() {
@@ -53,7 +54,7 @@
 						const { data: status } = await api.get(`/detectors/${d.id}/status`);
 						states[d.id] = status.state;
 					} catch {
-						states[d.id] = 'unknown';
+						states[d.id] = 'undefined';
 					}
 				})
 			);
@@ -154,7 +155,7 @@
 							<td>{detector.channels.length}</td>
 							<td>
 								<span class="badge {stateBadge(states[detector.id])}">
-									{states[detector.id] ?? 'unknown'}
+									{states[detector.id] ?? 'undefined'}
 								</span>
 							</td>
 							<td class="flex gap-1">

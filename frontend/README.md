@@ -12,7 +12,7 @@ Svelte 5 web interface for the LFNP DAQ system. SvelteKit with runes
 | `/scans/[id]` | Login | One run: Monitor, Log, Edit, and Download tabs. |
 | `/hardware` | Login | CAEN power-supply and digitizer tables with create/edit/delete, digitizer Test, and Scan Connected Digitizers. |
 | `/detectors` | Login | Detector list with a live state badge, create/edit/delete. |
-| `/detectors/[id]` | Login | Configure HV/LV channels and their standby/working setpoints; Control tab polls live values and applies Standby, Working, or Power Off. |
+| `/detectors/[id]` | Login | Configure HV/LV channels and their standby/ON setpoints; Control tab polls live values and applies Standby, ON, or Power Off. |
 | `/sensors` | Public | Select a sensor and attributes, optional time range, and chart the history. |
 | `/help` | Public | The user guide rendered from Markdown. |
 | `/profile` | Login | Own account information and password change. |

@@ -4,60 +4,114 @@ from types import SimpleNamespace
 from app.core.detector_logic import derive_detector_state, validate_setpoint
 
 
-def channel(slot=0, standby=0.0, working=100.0, ps=1):
+def channel(slot=0, standby=200.0, working=500.0, ps=1):
     return SimpleNamespace(
-        power_supply_id=ps, slot=slot, channel=0,
-        standby_value=standby, working_value=working,
+        power_supply_id=ps,
+        slot=slot,
+        channel=0,
+        standby_value=standby,
+        working_value=working,
     )
 
 
-def reading(vmon, ramping=False, tripped=False, error=None):
-    return {"vmon": vmon, "ramping": ramping, "tripped": tripped, "error": error}
+def reading(
+    vmon,
+    is_on=True,
+    ramping=False,
+    tripped=False,
+    error=None,
+):
+    return {
+        "vmon": vmon,
+        "is_on": is_on,
+        "ramping": ramping,
+        "tripped": tripped,
+        "error": error,
+    }
 
 
 class DeriveStateTest(unittest.TestCase):
+    def test_off(self):
+        self.assertEqual(
+            derive_detector_state(
+                [channel()], {(1, 0, 0): reading(0.0, is_on=False)}
+            ),
+            "off",
+        )
+
+    def test_on(self):
+        self.assertEqual(
+            derive_detector_state([channel()], {(1, 0, 0): reading(500.0)}),
+            "on",
+        )
+
     def test_standby(self):
         self.assertEqual(
-            derive_detector_state([channel()], {(1, 0, 0): reading(0.0)}),
+            derive_detector_state([channel()], {(1, 0, 0): reading(200.0)}),
             "standby",
         )
 
-    def test_working(self):
-        self.assertEqual(
-            derive_detector_state([channel()], {(1, 0, 0): reading(100.4)}),
-            "working",
-        )
-
-    def test_ramping_wins(self):
+    def test_ramping(self):
         self.assertEqual(
             derive_detector_state(
-                [channel()], {(1, 0, 0): reading(50.0, ramping=True)}
+                [channel()], {(1, 0, 0): reading(350.0, ramping=True)}
             ),
             "ramping",
         )
 
-    def test_tripped_is_error(self):
+    def test_trip_wins(self):
         self.assertEqual(
             derive_detector_state(
-                [channel()], {(1, 0, 0): reading(100.0, tripped=True)}
+                [channel()], {(1, 0, 0): reading(500.0, tripped=True)}
+            ),
+            "trip",
+        )
+
+    def test_any_off_makes_detector_off(self):
+        channels = [channel(slot=0), channel(slot=1)]
+        readings = {
+            (1, 0, 0): reading(500.0),
+            (1, 1, 0): reading(0.0, is_on=False),
+        }
+        self.assertEqual(derive_detector_state(channels, readings), "off")
+
+    def test_all_channels_must_be_on_for_on(self):
+        channels = [channel(slot=0), channel(slot=1)]
+        readings = {
+            (1, 0, 0): reading(500.0),
+            (1, 1, 0): reading(500.0),
+        }
+        self.assertEqual(derive_detector_state(channels, readings), "on")
+
+    def test_tolerance_is_ten_percent(self):
+        self.assertEqual(
+            derive_detector_state([channel()], {(1, 0, 0): reading(549.0)}),
+            "on",
+        )
+        self.assertEqual(
+            derive_detector_state([channel()], {(1, 0, 0): reading(551.0)}),
+            "undefined",
+        )
+
+    def test_undefined_between_setpoints(self):
+        self.assertEqual(
+            derive_detector_state([channel()], {(1, 0, 0): reading(350.0)}),
+            "undefined",
+        )
+
+    def test_all_errors_is_error(self):
+        self.assertEqual(
+            derive_detector_state(
+                [channel()], {(1, 0, 0): reading(0.0, error="unreachable")}
             ),
             "error",
         )
 
-    def test_mixed(self):
-        channels = [channel(slot=0), channel(slot=1)]
-        readings = {(1, 0, 0): reading(0.0), (1, 1, 0): reading(100.0)}
-        self.assertEqual(derive_detector_state(channels, readings), "mixed")
+    def test_missing_reading_counts_as_error(self):
+        self.assertEqual(derive_detector_state([channel()], {}), "error")
 
-    def test_missing_reading_is_unknown(self):
-        self.assertEqual(derive_detector_state([channel()], {}), "unknown")
-        self.assertEqual(
-            derive_detector_state([channel()], {(1, 0, 0): reading(0.0, error="x")}),
-            "unknown",
-        )
-
-    def test_no_channels_is_unknown(self):
-        self.assertEqual(derive_detector_state([], {}), "unknown")
+    def test_no_channels(self):
+        self.assertEqual(derive_detector_state([], {}), "undefined")
 
 
 class ValidateSetpointTest(unittest.TestCase):

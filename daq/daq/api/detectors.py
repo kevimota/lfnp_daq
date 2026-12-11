@@ -27,6 +27,9 @@ class ChannelTarget(BaseModel):
     channel: int
     kind: str = "hv"
     target_value: float
+    iset_value: float | None = None
+    rup_value: float | None = None
+    rdwn_value: float | None = None
 
 
 class ChannelRef(BaseModel):
@@ -38,7 +41,7 @@ class ChannelRef(BaseModel):
 
 class ApplyRequest(BaseModel):
     channels: list[ChannelTarget]
-    direction: str = "to_working"
+    direction: str = "to_on"
 
 
 class ChannelsRequest(BaseModel):
@@ -94,6 +97,15 @@ async def _apply_group(
         target = targets[index]
         results[index]["target"] = target
         try:
+            iset = getattr(channel, "iset_value", None)
+            rup = getattr(channel, "rup_value", None)
+            rdwn = getattr(channel, "rdwn_value", None)
+            if iset is not None:
+                iface.set_current_limit(channel.slot, channel.channel, iset)
+            if rup is not None or rdwn is not None:
+                iface.set_ramp_rates(
+                    channel.slot, channel.channel, rup, rdwn
+                )
             iface.set_voltage(channel.slot, channel.channel, target)
             if power_on:
                 iface.power_on(channel.slot, channel.channel)

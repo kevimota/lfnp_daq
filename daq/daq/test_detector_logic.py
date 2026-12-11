@@ -10,7 +10,7 @@ from daq.detector_logic import (
 
 class KindOrderTest(unittest.TestCase):
     def test_power_up_lv_first(self):
-        self.assertEqual(kind_order("to_working"), ("lv", "hv"))
+        self.assertEqual(kind_order("to_on"), ("lv", "hv"))
 
     def test_power_down_hv_first(self):
         self.assertEqual(kind_order("to_standby"), ("hv", "lv"))

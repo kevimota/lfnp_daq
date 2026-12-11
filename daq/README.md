@@ -129,7 +129,7 @@ from the detector tables.
   finish (or `DETECTOR_RAMP_TIMEOUT_SECONDS`, default 300 s). A channel is only
   reported `done` when it is no longer ramping and its measured value is within
   tolerance of the target.
-- Going to Working applies LV first, then HV. Going to Standby applies HV first,
+- Going to ON applies LV first, then HV. Going to Standby applies HV first,
   then LV. If a group does not reach its targets, the next group is not applied.
 - Each channel result is returned separately (`done`, `error`, `tripped`,
   `timeout`). Nothing is rolled back automatically.

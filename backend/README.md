@@ -278,7 +278,7 @@ operate detectors.
 | POST | `/detectors/{id}/channels` | Attach a channel. |
 | PUT | `/detectors/{id}/channels/{channel_id}` | Update a channel. |
 | DELETE | `/detectors/{id}/channels/{channel_id}` | Detach a channel. |
-| POST | `/detectors/{id}/apply` | Apply `{"state": "standby"}` or `{"state": "working"}`. |
+| POST | `/detectors/{id}/apply` | Apply `{"state": "standby"}` or `{"state": "on"}`. |
 | POST | `/detectors/{id}/off` | Ramp to zero and power off every channel. |
 | GET | `/detectors/{id}/status` | Live per-channel values and derived detector state. |
 
@@ -293,9 +293,16 @@ Channel body:
   "label": "Drift",
   "standby_value": 0,
   "working_value": 300,
-  "unit": "V"
+  "unit": "V",
+  "iset_value": 0.5,
+  "rup_value": 10,
+  "rdwn_value": 10
 }
 ```
+
+`iset_value` (I0Set), `rup_value` (RUp) and `rdwn_value` (RDWn) are optional.
+When set they are written to the hardware on every apply; when `null` the
+hardware value is left untouched. Only the voltages are checked against SVMax.
 
 A physical channel `(power_supply_id, slot, channel)` can belong to one detector
 only. Setpoints are validated against the channel's voltage limit `SVMax` (read
@@ -305,8 +312,10 @@ leaves detector channels in place marked `is_orphaned`, so they show as unusable
 until edited.
 
 `GET /detectors/{id}/status` returns per channel `vset`, `vmon`, `iset`, `imon`,
-`is_on`, `ramping`, `tripped`, `status_raw`, plus a detector `state` of
-`standby`, `working`, `ramping`, `mixed`, `error`, or `unknown`.
+`is_on`, `ramping`, `tripped`, `status_raw`, plus a detector `state`. Priority:
+`error` (DAQ unreachable) > `trip` (hardware trip) > `ramping` > `off` > `on` >
+`standby` > `undefined`. `on`/`standby` require the channel to be powered on and
+within 10 % of the corresponding setpoint.
 
 ### Sensors
 
@@ -371,7 +380,7 @@ writes run status.
 | `caen_ps` | Power supplies: name, system type, link type, argument, credentials. |
 | `caen_digitizer` | Digitizers: name, board model, connection type, argument, node, VME base, comment. |
 | `detector` | Detector name, description, notes, timestamps. |
-| `detector_channel` | Detector FK, physical power supply/slot/channel, HV/LV kind, label, standby/working value, unit, orphaned flag. |
+| `detector_channel` | Detector FK, physical power supply/slot/channel, HV/LV kind, label, standby/working value, unit, optional I0Set/RUp/RDWn, orphaned flag. |
 | `daq_configuration` | Scan configuration and all digitizer/trigger fields. |
 | `daq_runs` | Run status, label, comments, timestamps, data path, configuration FK. |
 | `sensor_data` | Sensor name, JSONB payload, timestamp. |

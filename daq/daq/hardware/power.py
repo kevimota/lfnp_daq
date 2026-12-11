@@ -156,6 +156,29 @@ class CaenPSInterface:
             self.device.set_ch_param(slot, [channel], "Pw", False)
         return True
 
+    def set_current_limit(self, slot: int, channel: int, value: float) -> bool:
+        """Set the overcurrent trip threshold (I0Set)."""
+        if self.device is None:
+            return False
+        self.device.set_ch_param(slot, [channel], "I0Set", value)
+        return True
+
+    def set_ramp_rates(
+        self,
+        slot: int,
+        channel: int,
+        up: float | None,
+        down: float | None,
+    ) -> bool:
+        """Set the ramp-up/ramp-down rates (RUp/RDWn)."""
+        if self.device is None:
+            return False
+        if up is not None:
+            self.device.set_ch_param(slot, [channel], "RUp", up)
+        if down is not None:
+            self.device.set_ch_param(slot, [channel], "RDWn", down)
+        return True
+
     def read_status(self, slot: int, channel: int) -> dict:
         """Read status from a specific slot and channel."""
         if self.device is None:

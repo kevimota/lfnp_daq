@@ -47,6 +47,10 @@ class DetectorChannel(SQLModel, table=True):
     standby_value: float
     working_value: float
     unit: str = Field(default="V")
+    # Optional hardware settings. None means "leave the hardware untouched".
+    iset_value: Optional[float] = Field(default=None)
+    rup_value: Optional[float] = Field(default=None)
+    rdwn_value: Optional[float] = Field(default=None)
     is_orphaned: bool = Field(default=False)
 
 
@@ -59,6 +63,9 @@ class DetectorChannelCreate(SQLModel):
     standby_value: float
     working_value: float
     unit: str = "V"
+    iset_value: Optional[float] = None
+    rup_value: Optional[float] = None
+    rdwn_value: Optional[float] = None
 
 
 class DetectorChannelUpdate(SQLModel):
@@ -70,6 +77,9 @@ class DetectorChannelUpdate(SQLModel):
     standby_value: float | None = None
     working_value: float | None = None
     unit: str | None = None
+    iset_value: float | None = None
+    rup_value: float | None = None
+    rdwn_value: float | None = None
 
 
 class DetectorChannelResponse(SQLModel):
@@ -83,6 +93,9 @@ class DetectorChannelResponse(SQLModel):
     standby_value: float
     working_value: float
     unit: str
+    iset_value: float | None
+    rup_value: float | None
+    rdwn_value: float | None
     is_orphaned: bool
 
 

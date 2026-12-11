@@ -109,7 +109,7 @@ avatar menu.
 | `/scans` | Paginated run list, search, New Scan. | Login |
 | `/scans/<id>` | Monitor / Log / Edit / Download for one run. | Login |
 | `/hardware` | CAEN power supply and digitizer management. | Login |
-| `/detectors` | Group HV/LV channels and switch them between Standby and Working. | Login |
+| `/detectors` | Group HV/LV channels and switch them between Standby and ON. | Login |
 | `/sensors` | Sensor history charts. | Public |
 | `/settings` | Overview chart configuration. | Admin |
 | `/profile` | Own account and password. | Login |

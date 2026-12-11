@@ -6,12 +6,12 @@ Unit-tested without hardware. The hardware calls live in ``api/detectors.py``.
 from __future__ import annotations
 
 #: Safety ordering. Power up low voltage first, power down high voltage first.
-ORDER_TO_WORKING = ("lv", "hv")
+ORDER_TO_ON = ("lv", "hv")
 ORDER_TO_STANDBY = ("hv", "lv")
 
 
 def kind_order(direction: str) -> tuple[str, str]:
-    return ORDER_TO_STANDBY if direction == "to_standby" else ORDER_TO_WORKING
+    return ORDER_TO_STANDBY if direction == "to_standby" else ORDER_TO_ON
 
 
 def validate_setpoint(value: float, vmax: float | None) -> str | None:
