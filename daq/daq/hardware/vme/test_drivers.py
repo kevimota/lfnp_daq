@@ -14,6 +14,7 @@ from .v1x90 import (
     V1290Driver,
 )
 from .v965 import V965Driver
+from ..vme_bridge import _valid_firmware
 
 
 class FakeBridge:
@@ -223,6 +224,14 @@ class V1718ScalerTests(unittest.TestCase):
         # CAENVMELib maps only cvCoincidence to the manual's Input 0 bit.
         self.assertEqual(bridge.device.scaler[2], IOSources.COINCIDENCE)
         self.assertEqual(bridge.get_scaler()[2], IOSources.INPUT_SRC_0)
+
+
+class FirmwareFilterTests(unittest.TestCase):
+    def test_zero_or_missing_firmware_rejected(self):
+        for fw in ("0.00", "0", "0.0", "", "  "):
+            self.assertFalse(_valid_firmware(fw))
+        for fw in ("4.2", "1.0", "10.01"):
+            self.assertTrue(_valid_firmware(fw))
 
 
 if __name__ == "__main__":

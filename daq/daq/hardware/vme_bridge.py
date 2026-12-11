@@ -10,6 +10,14 @@ from .vme import V1718Bridge
 _LOG = logging.getLogger("daq.vme")
 
 
+def _valid_firmware(fw: str) -> bool:
+    """Reject the "0.00" firmware returned when a digitizer is opened as a bridge."""
+    try:
+        return float(fw) > 0
+    except ValueError:
+        return False
+
+
 def _describe(bridge: V1718Bridge) -> dict:
     return {
         "link": bridge.link,
@@ -25,6 +33,8 @@ def scan_bridges(max_links: int = LINK_SCAN_LIMIT) -> list[dict]:
     for link in range(max_links):
         try:
             with V1718Bridge(link) as bridge:
+                if not _valid_firmware(bridge.fw_release()):
+                    continue
                 bridges.append(_describe(bridge))
         except (Error, RuntimeError):
             continue
@@ -34,9 +44,16 @@ def scan_bridges(max_links: int = LINK_SCAN_LIMIT) -> list[dict]:
 def test_bridge(link: int) -> dict:
     try:
         with V1718Bridge(link) as bridge:
-            return {"success": True, **_describe(bridge)}
+            info = _describe(bridge)
     except (Error, RuntimeError) as e:
         return {"success": False, "error": str(e)}
+
+    if not _valid_firmware(info["fw_release"]):
+        return {
+            "success": False,
+            "error": f"link {link}: not a V1718 bridge (firmware {info['fw_release']!r})",
+        }
+    return {"success": True, **info}
 
 
 def system_reset_bridge(link: int) -> dict:
