@@ -567,9 +567,6 @@ async def start_run(
 
     scan_type = config.type or "hv_scan"
     voltage_points = config.voltage_points or []
-    if not voltage_points and scan_type == "digitizer_scan":
-        # A digitizer-only run still needs one acquisition point.
-        voltage_points = [[]]
     total_points = len(voltage_points)
     if total_points == 0:
         raise HTTPException(

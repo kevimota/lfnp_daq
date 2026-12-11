@@ -226,9 +226,6 @@ async def start_scan(run_id: int, req: RunStartRequest | None = None):
 
         scan_type = config_row.type or "hv_scan"
         raw_points = config_row.voltage_points or []
-        if not raw_points and scan_type == "digitizer_scan":
-            # A digitizer-only run still needs one acquisition point.
-            raw_points = [[]]
         has_hv = any(point for point in raw_points)
 
         if has_hv and not config_row.power_supply:

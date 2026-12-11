@@ -256,10 +256,6 @@ class CurrentScanner:
         wait_time = config.get("wait_time_seconds", 30)
         end_voltage = config.get("end_voltage", 0)
 
-        if not voltage_points and config.get("type") == "digitizer_scan":
-            # A digitizer-only run still needs one acquisition point.
-            voltage_points = [[]]
-
         if not voltage_points:
             self.fsm.fail("No voltage points defined")
             return {"success": False, "error": "No voltage points defined"}
