@@ -33,12 +33,12 @@
 	function stateBadge(state: string | undefined) {
 		const map: Record<string, string> = {
 			on: 'badge-success',
-			standby: 'badge-neutral',
+			standby: 'badge-info',
 			off: 'badge-neutral',
-			ramping: 'badge-info',
+			ramping: 'badge-warning',
 			trip: 'badge-error',
 			error: 'badge-error',
-			undefined: 'badge-warning'
+			undefined: 'badge-ghost'
 		};
 		return map[state ?? 'undefined'] ?? 'badge-ghost';
 	}

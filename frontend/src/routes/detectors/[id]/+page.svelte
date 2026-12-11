@@ -85,19 +85,19 @@
 	function stateBadge(state: string | undefined) {
 		const map: Record<string, string> = {
 			on: 'badge-success',
-			standby: 'badge-neutral',
+			standby: 'badge-info',
 			off: 'badge-neutral',
-			ramping: 'badge-info',
+			ramping: 'badge-warning',
 			trip: 'badge-error',
 			error: 'badge-error',
-			undefined: 'badge-warning'
+			undefined: 'badge-ghost'
 		};
 		return map[state ?? 'undefined'] ?? 'badge-ghost';
 	}
 
 	function channelBadge(channel: LiveChannel) {
 		if (channel.error || channel.tripped) return 'badge-error';
-		if (channel.ramping) return 'badge-info';
+		if (channel.ramping) return 'badge-warning';
 		if (channel.is_on) return 'badge-success';
 		return 'badge-neutral';
 	}
