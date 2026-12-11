@@ -97,7 +97,42 @@ internal base-address switches (`0x36`).
 
 ### Front-panel I/O
 
-`configure_output(out, polarity, led, source)` configures outputs `O0`–`O4`
+The front panel has two inputs (`I0`, `I1`) and five outputs (`O0`–`O4`). The
+signal level (NIM or TTL) is selected with DIP switch `PROG_4` on the bridge.
+Each line has a front-panel LED.
+
+#### Inputs
+
+`configure_input(inp, polarity, led)` configures `I0` or `I1`
+(`InputSelect.I0`, `InputSelect.I1`). `polarity` is `IOPolarity.DIRECT`
+(active-high) or `INVERTED` (active-low); `led` is `LEDPolarity.ACTIVE_HIGH` or
+`ACTIVE_LOW` and controls the matching LED. `get_input_conf(inp)` reads the
+settings back.
+
+`read_input_lines()` returns the input register (`0x08`) as a bitmask:
+
+| Bit | Signal |
+|---|---|
+| 0 | `IN0` level |
+| 1 | `IN1` level |
+| 2 | `IN0 OR IN1` |
+| 3 | Pulser A output |
+| 4 | Pulser B output |
+| 5 | Scaler end-of-count pulse |
+| 6 | Location monitor |
+
+To poll a busy line, configure the input and test its bit:
+
+```python
+from caen_libs.caenvme import InputSelect, IOPolarity
+
+bridge.configure_input(InputSelect.I0, polarity=IOPolarity.DIRECT)
+busy = bool(bridge.read_input_lines() & 0x01)
+```
+
+#### Outputs
+
+`configure_output(out, polarity, led, source)` configures `O0`–`O4`
 (`OutputSelect`). `polarity` is `IOPolarity.DIRECT` or `INVERTED`; `led` is
 `LEDPolarity.ACTIVE_HIGH` or `ACTIVE_LOW`.
 
@@ -113,6 +148,18 @@ internal base-address switches (`0x36`).
 | `SCALER_END` | Scaler end-of-count pulse. |
 | `PULSER_V3718A`, `PULSER_V3718B` | V3718 only. On a V1718 these are invalid. |
 
+To drive an output from software, configure it with `source=IOSources.MANUAL_SW`
+and use `set_output_lines(mask)`, `clear_output_lines(mask)`, or
+`pulse_output_lines(mask)`. Bits follow `OutputSelect`: bit 0 is `O0`.
+
+To emit a pulse at the end of a scaler gate, select `SCALER_END`:
+
+```python
+from caen_libs.caenvme import IOSources, OutputSelect
+
+bridge.configure_output(OutputSelect.O0, source=IOSources.SCALER_END)
+```
+
 For a V1718 pulser loopback, route the output with `MISC_SIGNALS`:
 
 ```python
@@ -120,11 +167,6 @@ from caen_libs.caenvme import IOSources, OutputSelect
 
 bridge.configure_output(OutputSelect.O0, source=IOSources.MISC_SIGNALS)
 ```
-
-`configure_input(inp, polarity, led)` configures `I0`/`I1` (`InputSelect`).
-`set_output_lines(mask)`, `clear_output_lines(mask)`, and
-`pulse_output_lines(mask)` drive the output register directly;
-`read_input_lines()` reads the input register (`0x08`).
 
 ### Pulsers
 
