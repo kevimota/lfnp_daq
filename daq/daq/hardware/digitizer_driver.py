@@ -643,7 +643,9 @@ class X743Driver(DigitizerDriver):
             for j, arr in enumerate(group.data_channel):
                 ch = g_idx * self.channels_per_group + j
                 if ch in self.enabled_channels:
-                    waveforms[self.enabled_channels.index(ch)] = np.asarray(
+                    # np.array copies; np.asarray would alias CAEN's reused buffer,
+                    # saving the same waveform for every event.
+                    waveforms[self.enabled_channels.index(ch)] = np.array(
                         arr, dtype=np.float32
                     )
         if not any(w is not None for w in waveforms):
