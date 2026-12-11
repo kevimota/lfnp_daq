@@ -11,6 +11,8 @@ Svelte 5 web interface for the LFNP DAQ system. SvelteKit with runes
 | `/scans` | Login | Paginated run table (20/page), label search with 300 ms debounce, New Scan modal, per-row play/stop/redo/delete. |
 | `/scans/[id]` | Login | One run: Monitor, Log, Edit, and Download tabs. |
 | `/hardware` | Login | CAEN power-supply and digitizer tables with create/edit/delete, digitizer Test, and Scan Connected Digitizers. |
+| `/detectors` | Login | Detector list with a live state badge, create/edit/delete. |
+| `/detectors/[id]` | Login | Configure HV/LV channels and their standby/ON setpoints; Control tab polls live values and applies Standby, ON, or Power Off. |
 | `/sensors` | Public | Select a sensor and attributes, optional time range, and chart the history. |
 | `/help` | Public | The user guide rendered from Markdown. |
 | `/profile` | Login | Own account information and password change. |
@@ -59,7 +61,8 @@ Svelte 5 web interface for the LFNP DAQ system. SvelteKit with runes
 
 - **Anonymous** can view Overview, Scans, Sensors, and Help. Protected API calls
   show a warning toast and return no data.
-- **Users** can create and control scans, download data, and manage hardware.
+- **Users** can create and control scans, download data, manage hardware, and
+  configure and operate detectors.
 - **Admins** additionally see Settings and Admin in the avatar menu. The pages
   also redirect non-admins to Overview.
 

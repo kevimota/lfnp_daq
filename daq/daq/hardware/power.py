@@ -156,6 +156,29 @@ class CaenPSInterface:
             self.device.set_ch_param(slot, [channel], "Pw", False)
         return True
 
+    def set_current_limit(self, slot: int, channel: int, value: float) -> bool:
+        """Set the overcurrent trip threshold (I0Set)."""
+        if self.device is None:
+            return False
+        self.device.set_ch_param(slot, [channel], "I0Set", value)
+        return True
+
+    def set_ramp_rates(
+        self,
+        slot: int,
+        channel: int,
+        up: float | None,
+        down: float | None,
+    ) -> bool:
+        """Set the ramp-up/ramp-down rates (RUp/RDWn)."""
+        if self.device is None:
+            return False
+        if up is not None:
+            self.device.set_ch_param(slot, [channel], "RUp", up)
+        if down is not None:
+            self.device.set_ch_param(slot, [channel], "RDWn", down)
+        return True
+
     def read_status(self, slot: int, channel: int) -> dict:
         """Read status from a specific slot and channel."""
         if self.device is None:
@@ -171,6 +194,35 @@ class CaenPSInterface:
             "undervoltage": (status & (1 << 5)) != 0,
             "external_trip": (status & (1 << 6)) != 0,
             "HVMax": (status & (1 << 7)) != 0,
+        }
+
+    def read_voltage_limit(self, slot: int, channel: int) -> float:
+        """Read the channel's voltage limit (SVMax)."""
+        if self.device is None:
+            self.connect()
+        [vmax] = self.device.get_ch_param(slot, [channel], "SVMax")
+        return vmax
+
+    def read_channel_state(self, slot: int, channel: int) -> dict:
+        """Read setpoints, measurements and status in one structure."""
+        if self.device is None:
+            self.connect()
+        [vset] = self.device.get_ch_param(slot, [channel], "V0Set")
+        [iset] = self.device.get_ch_param(slot, [channel], "I0Set")
+        [vmon] = self.device.get_ch_param(slot, [channel], "VMon")
+        [imon] = self.device.get_ch_param(slot, [channel], "IMon")
+        status = self.read_status(slot, channel)
+        return {
+            "vset": vset,
+            "iset": iset,
+            "vmon": vmon,
+            "imon": imon,
+            "is_on": status["is_on"],
+            "ramping": status["ramping_up"] or status["ramping_down"],
+            "tripped": status["overcurrent"]
+            or status["overvoltage"]
+            or status["external_trip"],
+            "status_raw": status,
         }
 
     def power_all_on(self, channels: list[dict]) -> bool:

@@ -22,6 +22,7 @@ from ..models.hardware import (
     CaenVMEBridgeResponse,
 )
 from ..models.daq import DAQConfiguration
+from ..models.detector import DetectorChannel
 
 router = APIRouter(prefix="/hardware", dependencies=[Depends(get_current_user)], tags=["Hardware"])
 
@@ -88,6 +89,16 @@ def delete_caen_ps(ps_id: int, session: SessionDep):
     for cfg in configs_using_ps:
         cfg.power_supply = None
         session.add(cfg)
+    session.flush()
+
+    # Detector channels keep their row but are marked orphaned so the detector
+    # still shows what it was wired to.
+    orphaned = session.exec(
+        select(DetectorChannel).where(DetectorChannel.power_supply_id == ps_id)
+    ).all()
+    for channel in orphaned:
+        channel.is_orphaned = True
+        session.add(channel)
     session.flush()
 
     session.delete(ps)

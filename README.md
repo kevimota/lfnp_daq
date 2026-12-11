@@ -99,8 +99,8 @@ read directly.
 
 ## Using the system
 
-The sidebar has **Overview**, **Scans**, **Hardware**, **Sensors**, and
-**Help**. **Profile**, **Settings** (admin), and **Admin** (admin) are in the
+The sidebar has **Overview**, **Scans**, **Hardware**, **Detectors**, **Sensors**,
+and **Help**. **Profile**, **Settings** (admin), and **Admin** (admin) are in the
 avatar menu.
 
 | Route | Purpose | Access |
@@ -109,6 +109,7 @@ avatar menu.
 | `/scans` | Paginated run list, search, New Scan. | Login |
 | `/scans/<id>` | Monitor / Log / Edit / Download for one run. | Login |
 | `/hardware` | CAEN power supply and digitizer management. | Login |
+| `/detectors` | Group HV/LV channels and switch them between Standby and ON. | Login |
 | `/sensors` | Sensor history charts. | Public |
 | `/settings` | Overview chart configuration. | Admin |
 | `/profile` | Own account and password. | Login |

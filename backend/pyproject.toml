@@ -5,6 +5,7 @@ description = "Backend for lfnp daq project"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.20.1",
     "fastapi[standard]>=0.135.3",
     "httpx>=0.28.0",
     "psycopg[binary]>=3.3.4",

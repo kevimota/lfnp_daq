@@ -262,6 +262,61 @@ curl -X POST http://localhost:8000/hardware/caen-digitizers/scan \
   -d '{"connection_type":0,"conet_node":0,"vme_base_address":0}'
 ```
 
+### Detectors
+
+Detectors group power-supply channels and hold a standby and working setpoint
+per channel. All endpoints require a logged-in user; any user may configure and
+operate detectors.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/detectors` | List detectors with their channels. |
+| POST | `/detectors` | Create a detector, optionally with channels. |
+| GET | `/detectors/{id}` | Get one detector. |
+| PUT | `/detectors/{id}` | Update name, description, notes. |
+| DELETE | `/detectors/{id}` | Delete the detector and its channels. |
+| POST | `/detectors/{id}/channels` | Attach a channel. |
+| PUT | `/detectors/{id}/channels/{channel_id}` | Update a channel. |
+| DELETE | `/detectors/{id}/channels/{channel_id}` | Detach a channel. |
+| POST | `/detectors/{id}/apply` | Apply `{"state": "standby"}` or `{"state": "on"}`. |
+| POST | `/detectors/{id}/off` | Ramp to zero and power off every channel. |
+| GET | `/detectors/{id}/status` | Live per-channel values and derived detector state. |
+
+Channel body:
+
+```json
+{
+  "power_supply_id": 1,
+  "slot": 0,
+  "channel": 0,
+  "kind": "hv",
+  "label": "Drift",
+  "standby_value": 0,
+  "working_value": 300,
+  "unit": "V",
+  "iset_value": 0.5,
+  "rup_value": 10,
+  "rdwn_value": 10
+}
+```
+
+`iset_value` (I0Set), `rup_value` (RUp) and `rdwn_value` (RDWn) are optional.
+When set they are written to the hardware on every apply; when `null` the
+hardware value is left untouched. Only the voltages are checked against SVMax.
+
+A physical channel `(power_supply_id, slot, channel)` can belong to one detector
+only. Setpoints are validated against the channel's voltage limit `SVMax` (read
+from the DAQ) when saving and again right before applying. Saving configuration
+never changes the hardware; only `apply` and `off` do. Deleting a power supply
+leaves detector channels in place marked `is_orphaned`, so they show as unusable
+until edited.
+
+`GET /detectors/{id}/status` returns per channel `vset`, `vmon`, `iset`, `imon`,
+`is_on`, `ramping`, `tripped`, `status_raw`, plus a detector `state`. Priority:
+`error` (DAQ unreachable) > `trip` (hardware trip) > `ramping` > `off` > `on` >
+`standby` > `undefined`. `on`/`standby` require the channel to be powered on and
+within 10 % of the corresponding setpoint.
+
 ### Sensors
 
 Sensor writes require the shared key; reads are public.
@@ -316,18 +371,39 @@ curl -X PUT http://localhost:8000/settings/overview_sensors \
 
 ## Database
 
-The backend owns the schema and creates it at startup. The DAQ only reads and
-writes run status.
+The backend owns the schema. Migrations live in `alembic/versions/` and are
+applied automatically by `prestart.py` before the API starts (both the dev and
+prod containers run it). The DAQ only reads and writes run status.
 
 | Table | Contents |
 |---|---|
 | `user` | Accounts, hashed passwords, admin/active flags. |
 | `caen_ps` | Power supplies: name, system type, link type, argument, credentials. |
 | `caen_digitizer` | Digitizers: name, board model, connection type, argument, node, VME base, comment. |
+| `detector` | Detector name, description, notes, timestamps. |
+| `detector_channel` | Detector FK, physical power supply/slot/channel, HV/LV kind, label, standby/working value, unit, optional I0Set/RUp/RDWn, orphaned flag. |
 | `daq_configuration` | Scan configuration and all digitizer/trigger fields. |
 | `daq_runs` | Run status, label, comments, timestamps, data path, configuration FK. |
 | `sensor_data` | Sensor name, JSONB payload, timestamp. |
 | `app_settings` | Key/value JSONB application settings. |
+
+### Migrations
+
+Alembic is configured in `alembic.ini` / `alembic/env.py`; it reads
+`DATABASE_URL` from the same settings as the app. `prestart.py` stamps a
+database created by the old `create_all` startup as the baseline, then runs
+`alembic upgrade head`. The first detector migration drops and recreates the
+detector tables, so any detector configuration from before Alembic is discarded.
+
+After changing a model, generate and review a migration, then restart:
+
+```bash
+uv run alembic revision --autogenerate -m "describe the change"
+uv run alembic upgrade head
+```
+
+Migration files are committed. The container runs `prestart.py` on every start,
+so a plain `docker compose ... up` applies pending migrations.
 
 ## Development
 
