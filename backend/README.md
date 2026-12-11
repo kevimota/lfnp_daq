@@ -371,8 +371,9 @@ curl -X PUT http://localhost:8000/settings/overview_sensors \
 
 ## Database
 
-The backend owns the schema and creates it at startup. The DAQ only reads and
-writes run status.
+The backend owns the schema. Migrations live in `alembic/versions/` and are
+applied automatically by `prestart.py` before the API starts (both the dev and
+prod containers run it). The DAQ only reads and writes run status.
 
 | Table | Contents |
 |---|---|
@@ -385,6 +386,24 @@ writes run status.
 | `daq_runs` | Run status, label, comments, timestamps, data path, configuration FK. |
 | `sensor_data` | Sensor name, JSONB payload, timestamp. |
 | `app_settings` | Key/value JSONB application settings. |
+
+### Migrations
+
+Alembic is configured in `alembic.ini` / `alembic/env.py`; it reads
+`DATABASE_URL` from the same settings as the app. `prestart.py` stamps a
+database created by the old `create_all` startup as the baseline, then runs
+`alembic upgrade head`. The first detector migration drops and recreates the
+detector tables, so any detector configuration from before Alembic is discarded.
+
+After changing a model, generate and review a migration, then restart:
+
+```bash
+uv run alembic revision --autogenerate -m "describe the change"
+uv run alembic upgrade head
+```
+
+Migration files are committed. The container runs `prestart.py` on every start,
+so a plain `docker compose ... up` applies pending migrations.
 
 ## Development
 

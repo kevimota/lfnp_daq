@@ -4,17 +4,17 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 RUN export UV_LINK_MODE=copy
 
 WORKDIR /backend
-COPY ./app .
 COPY pyproject.toml uv.lock ./
+COPY alembic.ini prestart.py ./
+COPY ./alembic ./alembic
+COPY ./app ./app
 
 # Development Profile
 FROM base AS dev
 RUN uv sync --frozen --dev
-COPY ./app .
-CMD ["uv", "run", "fastapi", "dev", "--host", "0.0.0.0"]
+CMD ["sh", "-c", "uv run python prestart.py && exec uv run fastapi dev app/main.py --host 0.0.0.0"]
 
 # Production Profile
 FROM base AS prod
 RUN uv sync --frozen --no-dev
-COPY ./app .
-CMD ["uv", "run", "fastapi", "run", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "uv run python prestart.py && exec uv run fastapi run app/main.py --host 0.0.0.0 --port 8000"]
