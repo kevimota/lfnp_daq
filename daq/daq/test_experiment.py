@@ -6,8 +6,9 @@ import os
 
 from .experiment.fsm import ExperimentFSM, ExperimentState, TaskFSM, TaskState
 from .experiment.arbiter import ResourceArbiter
-from .experiment.sim import SimCaenPS, SimV965, SimV1x90, SimV1718Bridge
 from .experiment.registry import ModuleRegistry, ModulePlugin
+from .hardware.sim_power import SimCaenPS  # noqa: E402
+from .hardware.vme.sim import SimV965, SimV1x90, SimV1718Bridge  # noqa: E402
 
 
 async def test_experiment_fsm_basic():
@@ -167,7 +168,7 @@ async def test_sim_caen_ps():
     """Test simulated CAEN HV power supply."""
     print("\n=== Test: SimCaenPS ===")
 
-    ps = SimCaenPS(n_channels=8, svmax_v=3000.0, ramp_rate_vps=5000.0)  # Fast ramp for test
+    ps = SimCaenPS(n_channels=8, svmax=3000.0, ramp_rate=5000.0)  # Fast ramp for test
 
     # Set voltage
     ps.set_voltage(0, 0, 500.0)
@@ -201,13 +202,13 @@ async def test_sim_caen_ps():
     print(f"  ✓ IMon = {imon*1000:.2f} mA")
 
     # Trip injection
-    ps.inject_trip(0)
+    ps.inject_trip(0, 0)
     status = ps.read_status(0, 0)
     assert status["tripped"]
     assert not status["is_on"]
     print("  ✓ Trip injected and detected")
 
-    ps.clear_trip(0)
+    ps.clear_trip(0, 0)
     status = ps.read_status(0, 0)
     assert not status["tripped"]
     print("  ✓ Trip cleared")

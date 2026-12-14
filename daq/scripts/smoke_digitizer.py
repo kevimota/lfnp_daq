@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from caen_libs.caendigitizer import ConnectionType  # noqa: E402
 
-from daq.hardware import DigitizerScanner  # noqa: E402
+from daq.hardware.digitizer_reader import DigitizerScanner  # noqa: E402
 from daq.hardware.digitizer_interface import enumerate_digitizers  # noqa: E402
 
 _LOG = logging.getLogger("smoke")

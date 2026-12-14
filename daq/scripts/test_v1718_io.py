@@ -24,7 +24,7 @@ from caen_libs.caenvme import (  # noqa: E402
     PulserSelect,
     TimeUnits,
 )
-from daq.hardware.vme import V1718Bridge  # noqa: E402
+from daq.hardware.vme.v1718 import V1718Bridge  # noqa: E402
 
 _LOG = logging.getLogger("v1718_io")
 

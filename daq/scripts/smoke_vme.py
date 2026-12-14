@@ -20,14 +20,9 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from daq.hardware.vme import (  # noqa: E402
-    V1718Bridge,
-    V965Driver,
-    V1190Driver,
-    V1290Driver,
-    Resolution,
-    EdgeMode,
-)
+from daq.hardware.vme.v1718 import V1718Bridge  # noqa: E402
+from daq.hardware.vme.v965 import V965Driver  # noqa: E402
+from daq.hardware.vme.v1x90 import V1190Driver, V1290Driver, Resolution, EdgeMode  # noqa: E402
 
 _LOG = logging.getLogger("vme_smoke")
 
