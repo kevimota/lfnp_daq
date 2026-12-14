@@ -17,7 +17,7 @@ _LOG = logging.getLogger("daq.experiment.apply_state")
 
 class ApplyDetectorStateParams(BaseModel):
     """Parameters for apply_detector_state task."""
-    detector_name: str
+    detector_names: list[str]  # Changed from single detector_name
     target_state: str = Field(..., pattern="^(standby|on|off)$")
     ramp_timeout_seconds: float = 300.0
     check_pwr_on: bool = True  # XLFNP safety: check Pw before ramping
@@ -35,21 +35,23 @@ class ApplyDetectorStateTask(Task):
         params = ApplyDetectorStateParams(**self.params)
         keys = set()
 
-        # Need all HV channels for this detector
-        # We'll resolve detector_name to actual channels at execution time
-        # For now, return a placeholder that includes the detector name
-        keys.add(("detector", params.detector_name))
+        # Need all HV channels for all detectors
+        # We'll resolve detector_names to actual channels at execution time
+        for detector_name in params.detector_names:
+            keys.add(("detector", detector_name))
 
         return keys
 
     async def execute(self, context: TaskContext) -> dict:
-        """Apply the detector state."""
+        """Apply the detector state with parallel execution."""
         params = ApplyDetectorStateParams(**self.params)
+        detector_names = params.detector_names
 
         _LOG.info(
-            "Applying state '%s' to detector '%s'",
+            "Applying state '%s' to %d detector(s): %s",
             params.target_state,
-            params.detector_name,
+            len(detector_names),
+            ", ".join(detector_names),
         )
 
         # Transition to CONFIGURING
@@ -57,58 +59,60 @@ class ApplyDetectorStateTask(Task):
             raise RuntimeError(f"Cannot transition to CONFIGURING from {context.task_fsm.state}")
 
         try:
-            # Get detector channels from experiment definition
-            # This will be resolved from the experiment definition at runtime
+            # Get experiment definition
             experiment = context.hardware_handles.get("experiment")
             if not experiment:
                 raise RuntimeError("No experiment definition in context")
 
-            # Find detector in experiment
-            detector_ref = None
-            for det in experiment.detectors:
-                if det.name == params.detector_name:
-                    detector_ref = det
-                    break
+            # Validate all detectors exist in experiment
+            detector_refs = {}
+            for det_name in detector_names:
+                detector_ref = None
+                for det in experiment.detectors:
+                    if det.name == det_name:
+                        detector_ref = det
+                        break
+                if not detector_ref:
+                    raise ValueError(f"Detector '{det_name}' not found in experiment")
+                detector_refs[det_name] = detector_ref
 
-            if not detector_ref:
-                raise ValueError(f"Detector '{params.detector_name}' not found in experiment")
-
-            # Get HV channels for this detector from backend database
+            # Get HV channels for all detectors from backend database
             from ..core.db import get_session
             from sqlmodel import select
             from ..models.detector import Detector, DetectorChannel
 
+            all_channels = []  # List of (detector_name, channel, detector_ref)
+            
             with get_session() as session:
-                detector = session.exec(
-                    select(Detector).where(Detector.name == params.detector_name)
-                ).first()
+                for det_name, detector_ref in detector_refs.items():
+                    detector = session.exec(
+                        select(Detector).where(Detector.name == det_name)
+                    ).first()
 
-                if not detector:
-                    raise ValueError(f"Detector '{params.detector_name}' not found in database")
+                    if not detector:
+                        raise ValueError(f"Detector '{det_name}' not found in database")
 
-                channels = session.exec(
-                    select(DetectorChannel).where(DetectorChannel.detector_id == detector.id)
-                ).all()
+                    channels = session.exec(
+                        select(DetectorChannel).where(DetectorChannel.detector_id == detector.id)
+                    ).all()
 
-                if not channels:
-                    raise ValueError(f"Detector '{params.detector_name}' has no channels")
+                    if not channels:
+                        raise ValueError(f"Detector '{det_name}' has no channels")
 
-            # Get power supply interface
+                    for ch in channels:
+                        all_channels.append((det_name, ch, detector_ref))
+
+            # Get power supply interfaces
             from ..core.db import CaenPS
             from caen_libs._caenhvwrappertypes import SystemType, LinkType
             from ..hardware.power import CaenPSInterface
 
-            # Group channels by power supply
-            ps_groups = {}
-            for ch in channels:
-                ps_id = ch.power_supply_id
-                if ps_id not in ps_groups:
-                    ps_groups[ps_id] = []
-                ps_groups[ps_id].append(ch)
-
+            # Collect all power supply IDs
+            ps_ids = {ch.power_supply_id for _, ch, _ in all_channels}
+            
             # Create power supply interfaces
             ps_interfaces = {}
-            for ps_id, ch_list in ps_groups.items():
+            for ps_id in ps_ids:
                 with get_session() as session:
                     ps = session.get(CaenPS, ps_id)
                     if not ps:
@@ -122,156 +126,243 @@ class ApplyDetectorStateTask(Task):
                         ps.password,
                     )
 
-            # Apply state based on target
-            success = True
-            error_msg = None
+            # PARALLEL EXECUTION: Collect all commands first
+            voltage_commands = []  # (ps_id, slot, channel, voltage, kind)
+            power_on_commands = []  # (ps_id, slot, channel)
+            power_off_commands = []  # (ps_id, slot, channel)
 
             if params.target_state == "on":
                 # Ramp to working values
-                # Order: LV first, then HV (from detector_logic.py)
+                # Order: LV first, then HV
                 for kind in ["lv", "hv"]:
-                    for ps_id, ch_list in ps_groups.items():
-                        ps_iface = ps_interfaces[ps_id]
-                        ps_iface.connect()
-
-                        for ch in ch_list:
-                            if ch.kind != kind:
-                                continue
-
-                            # Get target voltage
-                            target_v = detector_ref.working_values.get(ch.label, ch.working_value)
-
-                            # Safety check: verify Pw status if requested
-                            if params.check_pwr_on:
-                                try:
-                                    status = ps_iface.read_status(ch.slot, ch.channel)
-                                    if not status.get("is_on", False):
-                                        # Power on first
-                                        ps_iface.power_on(ch.slot, ch.channel)
-                                except Exception as e:
-                                    _LOG.warning("Failed to check/power on channel: %s", e)
-
-                            # Set voltage
-                            try:
-                                ps_iface.set_voltage(ch.slot, ch.channel, target_v)
-                                _LOG.info(
-                                    "Set %s ch%d/%d to %.1fV (working)",
-                                    kind, ch.slot, ch.channel, target_v
-                                )
-                            except Exception as e:
-                                _LOG.error("Failed to set voltage: %s", e)
-                                success = False
-                                error_msg = str(e)
-
-                        ps_iface.disconnect()
+                    for det_name, ch, detector_ref in all_channels:
+                        if ch.kind != kind:
+                            continue
+                        target_v = detector_ref.working_values.get(ch.label, ch.working_value)
+                        voltage_commands.append((ch.power_supply_id, ch.slot, ch.channel, target_v, kind))
+                        power_on_commands.append((ch.power_supply_id, ch.slot, ch.channel))
 
             elif params.target_state == "standby":
                 # Ramp to standby values
-                # Order: HV first, then LV (from detector_logic.py)
+                # Order: HV first, then LV
                 for kind in ["hv", "lv"]:
-                    for ps_id, ch_list in ps_groups.items():
-                        ps_iface = ps_interfaces[ps_id]
-                        ps_iface.connect()
-
-                        for ch in ch_list:
-                            if ch.kind != kind:
-                                continue
-
-                            # Get standby voltage
-                            target_v = ch.standby_value
-
-                            try:
-                                ps_iface.set_voltage(ch.slot, ch.channel, target_v)
-                                _LOG.info(
-                                    "Set %s ch%d/%d to %.1fV (standby)",
-                                    kind, ch.slot, ch.channel, target_v
-                                )
-                            except Exception as e:
-                                _LOG.error("Failed to set voltage: %s", e)
-                                success = False
-                                error_msg = str(e)
-
-                        ps_iface.disconnect()
+                    for det_name, ch, detector_ref in all_channels:
+                        if ch.kind != kind:
+                            continue
+                        target_v = ch.standby_value
+                        voltage_commands.append((ch.power_supply_id, ch.slot, ch.channel, target_v, kind))
+                        power_on_commands.append((ch.power_supply_id, ch.slot, ch.channel))
 
             elif params.target_state == "off":
                 # Ramp to 0V and power off
-                # Order: HV first, then LV (from detector_logic.py)
+                # Order: HV first, then LV
                 for kind in ["hv", "lv"]:
-                    for ps_id, ch_list in ps_groups.items():
-                        ps_iface = ps_interfaces[ps_id]
+                    for det_name, ch, detector_ref in all_channels:
+                        if ch.kind != kind:
+                            continue
+                        voltage_commands.append((ch.power_supply_id, ch.slot, ch.channel, 0.0, kind))
+                        power_off_commands.append((ch.power_supply_id, ch.slot, ch.channel))
+
+            # STEP 1: Send all voltage commands (fast network operations)
+            _LOG.info("Sending %d voltage commands...", len(voltage_commands))
+            for ps_id, slot, channel, voltage, kind in voltage_commands:
+                ps_iface = ps_interfaces[ps_id]
+                try:
+                    ps_iface.connect()
+                    ps_iface.set_voltage(slot, channel, voltage)
+                    _LOG.info(
+                        "Set %s PS%d ch%d/%d to %.1fV",
+                        kind, ps_id, slot, channel, voltage
+                    )
+                except Exception as e:
+                    _LOG.error("Failed to set voltage: %s", e)
+                    context.task_fsm.fail(str(e))
+                    return {
+                        "success": False,
+                        "error": f"Failed to set voltage on PS{ps_id} ch{slot}/{channel}: {e}",
+                    }
+                finally:
+                    ps_iface.disconnect()
+
+            # STEP 2: Power ON or OFF all channels (triggers ramping)
+            if params.target_state in ["on", "standby"]:
+                _LOG.info("Powering ON %d channels...", len(power_on_commands))
+                for ps_id, slot, channel in power_on_commands:
+                    ps_iface = ps_interfaces[ps_id]
+                    try:
                         ps_iface.connect()
-
-                        for ch in ch_list:
-                            if ch.kind != kind:
-                                continue
-
+                        
+                        # Safety check: verify Pw status if requested
+                        if params.check_pwr_on:
                             try:
-                                # Ramp to 0V
-                                ps_iface.set_voltage(ch.slot, ch.channel, 0.0)
-                                _LOG.info(
-                                    "Set %s ch%d/%d to 0V",
-                                    kind, ch.slot, ch.channel
-                                )
-
-                                # Wait for ramp
-                                await self._wait_for_ramp(
-                                    ps_iface, ch.slot, ch.channel, 0.0, params.ramp_timeout_seconds
-                                )
-
-                                # Power off
-                                ps_iface.power_off(ch.slot, ch.channel)
-                                _LOG.info("Powered off %s ch%d/%d", kind, ch.slot, ch.channel)
-
+                                status = ps_iface.read_status(slot, channel)
+                                if not status.get("is_on", False):
+                                    ps_iface.power_on(slot, channel)
+                                    _LOG.info("Powered ON PS%d ch%d/%d", ps_id, slot, channel)
                             except Exception as e:
-                                _LOG.error("Failed to power off: %s", e)
-                                success = False
-                                error_msg = str(e)
-
+                                _LOG.warning("Failed to check/power on channel: %s", e)
+                        
+                    except Exception as e:
+                        _LOG.error("Failed to power on: %s", e)
+                        context.task_fsm.fail(str(e))
+                        return {
+                            "success": False,
+                            "error": f"Failed to power on PS{ps_id} ch{slot}/{channel}: {e}",
+                        }
+                    finally:
                         ps_iface.disconnect()
 
+            elif params.target_state == "off":
+                # For "off", we wait for ramps first, then power off
+                _LOG.info("Waiting for %d channels to ramp to 0V...", len(voltage_commands))
+                await self._wait_for_all_ramps(
+                    ps_interfaces,
+                    voltage_commands,
+                    params.ramp_timeout_seconds,
+                    context,
+                )
+
+                _LOG.info("Powering OFF %d channels...", len(power_off_commands))
+                for ps_id, slot, channel in power_off_commands:
+                    ps_iface = ps_interfaces[ps_id]
+                    try:
+                        ps_iface.connect()
+                        ps_iface.power_off(slot, channel)
+                        _LOG.info("Powered OFF PS%d ch%d/%d", ps_id, slot, channel)
+                    except Exception as e:
+                        _LOG.error("Failed to power off: %s", e)
+                        context.task_fsm.fail(str(e))
+                        return {
+                            "success": False,
+                            "error": f"Failed to power off PS{ps_id} ch{slot}/{channel}: {e}",
+                        }
+                    finally:
+                        ps_iface.disconnect()
+
+            # STEP 3: Wait for all ramps (for "on" and "standby" states)
+            if params.target_state in ["on", "standby"]:
+                _LOG.info("Waiting for %d channels to ramp...", len(voltage_commands))
+                await self._wait_for_all_ramps(
+                    ps_interfaces,
+                    voltage_commands,
+                    params.ramp_timeout_seconds,
+                    context,
+                )
+
             # Transition to FINISHED
-            if success:
-                context.task_fsm.finish()
-                return {
-                    "success": True,
-                    "detector_name": params.detector_name,
-                    "target_state": params.target_state,
-                }
-            else:
-                context.task_fsm.fail(error_msg or "Unknown error")
-                return {
-                    "success": False,
-                    "error": error_msg or "Unknown error",
-                }
+            context.task_fsm.finish()
+            return {
+                "success": True,
+                "detector_names": detector_names,
+                "target_state": params.target_state,
+                "channels_ramped": len(voltage_commands),
+            }
 
         except Exception as e:
             _LOG.exception("Apply detector state task failed: %s", e)
             context.task_fsm.fail(str(e))
             return {"success": False, "error": str(e)}
 
-    async def _wait_for_ramp(
+    async def _wait_for_all_ramps(
         self,
-        ps_iface,
-        slot: int,
-        channel: int,
-        target_v: float,
+        ps_interfaces: dict,
+        voltage_commands: list[tuple],
         timeout: float,
+        context: TaskContext,
     ) -> None:
-        """Wait for voltage to ramp to target."""
+        """Wait for all channels to ramp to their target voltages.
+        
+        Monitors all channels in parallel. If any channel trips or fails,
+        aborts immediately and raises an exception.
+        
+        Args:
+            ps_interfaces: Dict mapping ps_id to CaenPSInterface
+            voltage_commands: List of (ps_id, slot, channel, target_v, kind)
+            timeout: Maximum time to wait for all ramps
+            context: TaskContext for FSM state management
+        """
         start_time = asyncio.get_event_loop().time()
-        tolerance = 1.0  # 1V tolerance
-
+        tolerance = 1.0  # 1V tolerance for "at target"
+        
+        # Build tracking dict for all channels
+        channel_status = {}
+        for ps_id, slot, channel, target_v, kind in voltage_commands:
+            key = (ps_id, slot, channel)
+            channel_status[key] = {
+                "target_v": target_v,
+                "complete": False,
+                "kind": kind,
+            }
+        
         while True:
             elapsed = asyncio.get_event_loop().time() - start_time
             if elapsed > timeout:
                 raise TimeoutError(f"Ramp timeout after {timeout}s")
-
-            status = ps_iface.read_status(slot, channel)
-            vmon = ps_iface.read_voltage(slot, channel)
-
-            if not status.get("ramping_up", False) and not status.get("ramping_down", False):
-                # Not ramping, check if we're at target
-                if abs(vmon - target_v) <= tolerance:
-                    return
-
+            
+            all_complete = True
+            incomplete_channels = []
+            
+            for key, status in channel_status.items():
+                ps_id, slot, channel = key
+                target_v = status["target_v"]
+                
+                ps_iface = ps_interfaces[ps_id]
+                try:
+                    ps_iface.connect()
+                    
+                    # Read current status
+                    hw_status = ps_iface.read_status(slot, channel)
+                    vmon = ps_iface.read_voltage(slot, channel)
+                    
+                    # Check for trip
+                    if hw_status.get("tripped", False):
+                        raise RuntimeError(
+                            f"Channel PS{ps_id} ch{slot}/{channel} tripped during ramp"
+                        )
+                    
+                    # Check if ramping
+                    is_ramping = hw_status.get("ramping_up", False) or hw_status.get("ramping_down", False)
+                    
+                    # Check if at target
+                    if not is_ramping and abs(vmon - target_v) <= tolerance:
+                        status["complete"] = True
+                    else:
+                        all_complete = False
+                        incomplete_channels.append({
+                            "ps_id": ps_id,
+                            "slot": slot,
+                            "channel": channel,
+                            "vmon": vmon,
+                            "target": target_v,
+                        })
+                    
+                except RuntimeError:
+                    # Re-raise trip errors
+                    raise
+                except Exception as e:
+                    _LOG.error("Failed to read status for PS%d ch%d/%d: %s", ps_id, slot, channel, e)
+                    # Don't fail immediately - might be transient error
+                    all_complete = False
+                    incomplete_channels.append({
+                        "ps_id": ps_id,
+                        "slot": slot,
+                        "channel": channel,
+                        "error": str(e),
+                    })
+                finally:
+                    ps_iface.disconnect()
+            
+            if all_complete:
+                _LOG.info("All %d channels completed ramp", len(channel_status))
+                return
+            
+            # Log progress every 10 seconds
+            if int(elapsed) % 10 == 0:
+                _LOG.debug(
+                    "Ramp progress: %d/%d channels complete, elapsed %.1fs",
+                    sum(1 for s in channel_status.values() if s["complete"]),
+                    len(channel_status),
+                    elapsed,
+                )
+            
             await asyncio.sleep(0.5)
