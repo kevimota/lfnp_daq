@@ -46,6 +46,8 @@ class WorkflowContext:
         self.stopped_at: Optional[datetime] = None
         self.error: Optional[str] = None
 
+        # Lazy import to avoid triggering core/__init__.py which requires sqlmodel
+        from ..core.websocket import DataBroadcaster
         self.broadcaster = DataBroadcaster()
         self._stop_requested = False
 

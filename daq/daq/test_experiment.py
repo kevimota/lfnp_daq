@@ -328,10 +328,6 @@ async def test_module_registry():
 
 async def main():
     """Run all experiment layer tests."""
-    print("\n" + "=" * 60)
-    print("EXPERIMENT LAYER TESTS")
-    print("=" * 60)
-
     await test_experiment_fsm_basic()
     await test_experiment_fsm_trip()
     await test_task_fsm()
@@ -341,10 +337,7 @@ async def main():
     await test_sim_v965_word_format()
     await test_module_registry()
 
-    print("=" * 60)
-    print("ALL EXPERIMENT LAYER TESTS PASSED")
-    print("=" * 60 + "\n")
-
 
 if __name__ == "__main__":
+    import asyncio
     asyncio.run(main())
