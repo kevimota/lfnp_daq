@@ -20,7 +20,8 @@ from ..scans import CurrentScanner, DigitizerScan, SCAN_TYPES
 from ..core.fsm import DAQFSM
 from ..core.data_writer import DataWriter
 from ..core.websocket import DataBroadcaster
-from ..hardware import CaenPSInterface, DigitizerScanner
+from ..hardware.power import CaenPSInterface
+from ..hardware.digitizer_reader import DigitizerScanner
 
 _LOG = logging.getLogger("daq.experiment.scan")
 
