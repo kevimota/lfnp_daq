@@ -169,9 +169,9 @@ def test_experiment():
     crate = V1718Crate(link=0)
     qdc = V965(name="QDC", base_address=0x32000000)
     crate.add_module(qdc)
-    exp.add_crate(crate)
-    assert len(exp.crates) == 1
-    assert len(exp.crates[0].modules) == 1
+    exp.add_vme_crate(crate)
+    assert len(exp.vme_crates) == 1
+    assert len(exp.vme_crates[0].modules) == 1
 
     # Add readout group
     group = ReadoutGroup(modules=[qdc], trigger_source=det)
@@ -191,7 +191,7 @@ def test_experiment():
     d = exp.to_dict()
     assert d["type"] == "Experiment"
     assert len(d["detectors"]) == 1
-    assert len(d["crates"]) == 1
+    assert len(d["vme_crates"]) == 1
     assert len(d["readout_groups"]) == 1
     assert len(d["scaler_readouts"]) == 1
 
@@ -199,7 +199,7 @@ def test_experiment():
     exp2 = Experiment.from_dict(d)
     assert exp2.name == exp.name
     assert len(exp2.detectors) == len(exp.detectors)
-    assert len(exp2.crates) == len(exp.crates)
+    assert len(exp2.vme_crates) == len(exp.vme_crates)
 
 
 def test_validation_duplicate_detector():
@@ -220,7 +220,7 @@ def test_validation_duplicate_vme_address():
     qdc2 = V965(name="QDC2", base_address=0x32000000)  # Same address
     crate.add_module(qdc1)
     crate.add_module(qdc2)
-    exp.add_crate(crate)
+    exp.add_vme_crate(crate)
     errors = exp.validate()
     assert len(errors) > 0
     assert "Duplicate VME address" in errors[0]
@@ -232,13 +232,13 @@ def test_get_summary():
     exp.add_detector(DetectorRef(name="Det1"))
     crate = V1718Crate(link=0)
     crate.add_module(V965(name="QDC", base_address=0x32000000))
-    exp.add_crate(crate)
+    exp.add_vme_crate(crate)
     exp.add_readout_group(ReadoutGroup(modules=[crate.modules[0]]))
     exp.add_scaler_readout(ScalerReadout(name="Scaler"))
 
     summary = exp.get_summary()
     assert summary["n_detectors"] == 1
-    assert summary["n_crates"] == 1
+    assert summary["n_vme_crates"] == 1
     assert summary["n_vme_modules"] == 1
     assert summary["n_readout_groups"] == 1
     assert summary["n_scalers"] == 1
@@ -251,7 +251,7 @@ from lfnp_experiment import Experiment, DetectorRef, V1718Crate, V965, ReadoutGr
 
 exp = Experiment(name="TestExperiment")
 det = exp.add_detector(DetectorRef(name="TestDetector"))
-crate = exp.add_crate(V1718Crate(link=0))
+crate = exp.add_vme_crate(V1718Crate(link=0))
 qdc = crate.add_module(V965(name="QDC", base_address=0x32000000))
 exp.add_readout_group(ReadoutGroup(modules=[qdc], trigger_source=det))
 """

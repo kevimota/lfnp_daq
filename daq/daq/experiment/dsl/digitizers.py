@@ -20,7 +20,7 @@ class Digitizer(DSLBase):
         sampling_frequency_hz: float = 1e9,
         n_triggers: int = 1000,
         record_length: int = 1024,
-        post_trigger: int = 50,
+        post_trigger: int = 0,
         dc_offset: Optional[int] = None,
         channels: Optional[List[int]] = None,
     ):

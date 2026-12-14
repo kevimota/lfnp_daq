@@ -31,7 +31,7 @@ class Experiment(DSLBase):
         self.name = name
         self.description = description
         self.detectors: List[DetectorRef] = []
-        self.crates: List[V1718Crate] = []
+        self.vme_crates: List[V1718Crate] = []
         self.digitizers: List[Digitizer] = []
         self.readout_groups: List[ReadoutGroup] = []
         self.scaler_readouts: List[ScalerReadout] = []
@@ -48,7 +48,7 @@ class Experiment(DSLBase):
         self.detectors.append(detector)
         return detector
 
-    def add_crate(self, crate: V1718Crate) -> V1718Crate:
+    def add_vme_crate(self, crate: V1718Crate) -> V1718Crate:
         """Add a VME crate to the experiment.
 
         Args:
@@ -57,7 +57,7 @@ class Experiment(DSLBase):
         Returns:
             The added crate for method chaining.
         """
-        self.crates.append(crate)
+        self.vme_crates.append(crate)
         return crate
 
     def add_digitizer(self, digitizer: Digitizer) -> Digitizer:
@@ -110,7 +110,7 @@ class Experiment(DSLBase):
             "name": self.name,
             "description": self.description,
             "detectors": [d.to_dict() for d in self.detectors],
-            "crates": [c.to_dict() for c in self.crates],
+            "vme_crates": [c.to_dict() for c in self.vme_crates],
             "digitizers": [d.to_dict() for d in self.digitizers],
             "readout_groups": [g.to_dict() for g in self.readout_groups],
             "scaler_readouts": [s.to_dict() for s in self.scaler_readouts],
@@ -127,8 +127,8 @@ class Experiment(DSLBase):
         for det_data in data.get("detectors", []):
             exp.detectors.append(DetectorRef.from_dict(det_data))
 
-        for crate_data in data.get("crates", []):
-            exp.crates.append(V1718Crate.from_dict(crate_data))
+        for crate_data in data.get("vme_crates", []):
+            exp.vme_crates.append(V1718Crate.from_dict(crate_data))
 
         for digi_data in data.get("digitizers", []):
             exp.digitizers.append(Digitizer.from_dict(digi_data))
@@ -156,7 +156,7 @@ class Experiment(DSLBase):
 
         # Check for duplicate VME addresses
         addresses = []
-        for crate in self.crates:
+        for crate in self.vme_crates:
             for module in crate.modules:
                 addr = (crate.link, module.base_address)
                 if addr in addresses:
@@ -170,7 +170,7 @@ class Experiment(DSLBase):
 
         # Check readout groups reference valid modules
         all_modules = []
-        for crate in self.crates:
+        for crate in self.vme_crates:
             all_modules.extend(crate.modules)
         all_modules.extend(self.digitizers)
 
@@ -191,8 +191,8 @@ class Experiment(DSLBase):
             "name": self.name,
             "description": self.description,
             "n_detectors": len(self.detectors),
-            "n_crates": len(self.crates),
-            "n_vme_modules": sum(len(c.modules) for c in self.crates),
+            "n_vme_crates": len(self.vme_crates),
+            "n_vme_modules": sum(len(c.modules) for c in self.vme_crates),
             "n_digitizers": len(self.digitizers),
             "n_readout_groups": len(self.readout_groups),
             "n_scalers": len(self.scaler_readouts),
