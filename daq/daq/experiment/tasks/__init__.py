@@ -100,6 +100,7 @@ def _register_builtin_tasks() -> None:
     from .apply_state import ApplyDetectorStateTask
     from .halt import HaltTask
     from .scan import ScanTask
+    from .stable_run import StableRunTask
     from .unified_scan import UnifiedScanTask
     from .wait import WaitTask
 
@@ -107,6 +108,7 @@ def _register_builtin_tasks() -> None:
         ("apply_detector_state", ApplyDetectorStateTask),
         ("halt", HaltTask),
         ("scan", ScanTask),
+        ("stable_run", StableRunTask),
         ("unified_scan", UnifiedScanTask),
         ("wait", WaitTask),
     ):

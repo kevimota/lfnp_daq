@@ -84,6 +84,18 @@ class SimCaenPS:
             "tripped": self._tripped[idx],
         }
 
+    def read_channel_state(self, slot: int, channel: int) -> dict:
+        idx = slot * 8 + channel
+        if idx >= self.n_channels:
+            raise ValueError(f"Channel {slot}/{channel} out of range")
+        status = self.read_status(slot, channel)
+        return {
+            "vset": self._vset[idx],
+            "vmon": self._vmon[idx],
+            "imon": self.read_current(slot, channel),
+            "status_raw": status,
+        }
+
     def inject_trip(self, slot: int, channel: int) -> None:
         idx = slot * 8 + channel
         if idx >= self.n_channels:

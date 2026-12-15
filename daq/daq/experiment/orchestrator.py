@@ -142,6 +142,13 @@ class WorkflowOrchestrator:
             return False
 
         if ctx.task_fsm.state == TaskState.ACQUIRING:
+            scanner = (
+                ctx.task_context.hardware_handles.get("scanner")
+                if ctx.task_context
+                else None
+            )
+            if scanner is not None and hasattr(scanner, "pause"):
+                scanner.pause()
             return ctx.task_fsm.pause()
         return False
 
@@ -152,7 +159,15 @@ class WorkflowOrchestrator:
             return False
 
         if ctx.task_fsm.state in (TaskState.PAUSED_HOLD, TaskState.PAUSED_DISCARD):
-            return ctx.task_fsm.resume()
+            resumed = ctx.task_fsm.resume()
+            scanner = (
+                ctx.task_context.hardware_handles.get("scanner")
+                if ctx.task_context
+                else None
+            )
+            if resumed and scanner is not None and hasattr(scanner, "resume"):
+                scanner.resume()
+            return resumed
         return False
 
     def get_context(self, workflow_run_id: int) -> Optional[WorkflowContext]:

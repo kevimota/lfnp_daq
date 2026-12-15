@@ -169,7 +169,7 @@ class HVMonitor:
                 if hasattr(ps_iface, "read_channel_state"):
                     state = ps_iface.read_channel_state(slot, channel)
                     status = state.get("status_raw", state)
-                    vset = state.get("vset", self._setpoints.get((ps_id, slot, channel), 0.0))
+                    vset = self._setpoints.get((ps_id, slot, channel), state.get("vset", 0.0))
                     vmon = state.get("vmon", 0.0)
                     imon = state.get("imon", 0.0)
                 else:
@@ -899,3 +899,11 @@ class ExperimentScanner:
         if inspect.isawaitable(value):
             return await value
         return value
+
+
+def __getattr__(name: str):
+    if name in ("RunWriter", "StableRunManifest", "StableRunScanner"):
+        from . import stable_run
+
+        return getattr(stable_run, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
