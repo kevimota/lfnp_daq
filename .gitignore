@@ -64,3 +64,4 @@ test_scan.py
 
 postgresql-data
 daq-data
+docs/design/
