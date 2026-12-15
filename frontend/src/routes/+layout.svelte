@@ -1,7 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import favicon from '$lib/assets/favicon.svg';
-  import { ChartNoAxesCombined, CircleHelp, Cpu, Gauge, List, PanelLeftClose, PanelRightClose, Tags, MonitorCheck } from '@lucide/svelte';
+  import { ChartNoAxesCombined, CircleHelp, Cpu, FlaskConical, Gauge, List, PanelLeftClose, PanelRightClose, Tags, MonitorCheck } from '@lucide/svelte';
 	import LoginButton from '../lib/components/LoginButton.svelte';
 	import { auth } from '$lib/auth';
 	import ToastContainer from '$lib/components/ToastContainer.svelte';
@@ -63,6 +63,12 @@
           <a href="/scans" class="is-drawer-close:tooltip is-drawer-close:tooltip-right py-4" data-tip="Scans">
             <List />
             <span class="is-drawer-close:hidden text-lg uppercase">Scans</span>
+          </a>
+        </li>
+        <li>
+          <a href="/experiments" class="is-drawer-close:tooltip is-drawer-close:tooltip-right py-4" data-tip="Experiments">
+            <FlaskConical />
+            <span class="is-drawer-close:hidden text-lg uppercase">Experiments</span>
           </a>
         </li>
         <li>

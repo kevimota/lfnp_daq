@@ -169,6 +169,13 @@ def test_definitions_versioning_preview_and_diff(monkeypatch):
     assert start_call[0][2]["workflow_run_id"] == start.json()["id"]
 
     run_id = start.json()["id"]
+    runs = client.get(f"/experiments/{exp_id}/workflow-runs")
+    assert runs.status_code == 200, runs.text
+    assert [r["id"] for r in runs.json()] == [run_id]
+    assert runs.json()[0]["effective_status"] == "running"
+    single = client.get(f"/experiments/{exp_id}/workflow-runs/{run_id}")
+    assert single.status_code == 200 and single.json()["id"] == run_id
+    assert client.get(f"/experiments/{exp_id}/workflow-runs/99999").status_code == 404
     assert client.post(f"/experiments/{exp_id}/workflow-runs/{run_id}/pause").status_code == 200
     assert client.post(f"/experiments/{exp_id}/workflow-runs/{run_id}/stop").status_code == 200
 

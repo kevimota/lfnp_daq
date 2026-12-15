@@ -1,0 +1,926 @@
+<script lang="ts">
+	import { onDestroy, onMount } from 'svelte';
+	import { page } from '$app/state';
+	import { env } from '$env/dynamic/public';
+	import { AlertTriangle, Pause, Play, Plus, RefreshCw, Square, Trash2 } from '@lucide/svelte';
+	import api from '$lib/api';
+	import { toast } from '$lib/toast';
+	import { formatApiError } from '$lib/apiError';
+	import DefinitionEditor from '$lib/components/experiments/DefinitionEditor.svelte';
+	import ResultChart from '$lib/components/experiments/ResultChart.svelte';
+
+	const experimentId = $derived(Number(page.params.id));
+	type Tab = 'dashboard' | 'definition' | 'workflows' | 'calibrations' | 'members';
+	let tab = $state<Tab>('dashboard');
+
+	let exp: any = $state(null);
+	let loading = $state(true);
+	let workflows: any[] = $state([]);
+	let schedules: any[] = $state([]);
+	let runs: any[] = $state([]);
+	let versions: any[] = $state([]);
+	let artifacts: any[] = $state([]);
+	let jobs: any[] = $state([]);
+	let scripts: any[] = $state([]);
+	let members: any[] = $state([]);
+	let allDetectors: any[] = $state([]);
+	let detectorNames: string[] = $state([]);
+	let detectorStatus: Record<string, any> = $state({});
+
+	// Dashboard live state
+	let selectedRunId: number | null = $state(null);
+	let wsConnected = $state(false);
+	let lastAdjustment: any = $state(null);
+	let tripMessage: string | null = $state(null);
+	let ws: WebSocket | null = null;
+	let pollTimer: ReturnType<typeof setInterval> | undefined;
+
+	const selectedRun = $derived(runs.find((r) => r.id === selectedRunId) ?? runs.find((r) => r.live) ?? runs[0] ?? null);
+
+	function apiBase(): string {
+		return `${env.PUBLIC_API_URL || 'http://localhost'}:${env.PUBLIC_API_PORT || '8000'}`;
+	}
+
+	function badge(status: string | undefined) {
+		const map: Record<string, string> = {
+			running: 'badge-success',
+			completed: 'badge-info',
+			stopped: 'badge-neutral',
+			tripped: 'badge-error',
+			failed: 'badge-error',
+			paused: 'badge-warning',
+			acquiring: 'badge-success',
+			paused_hold: 'badge-warning',
+			pending: 'badge-ghost',
+			proposed: 'badge-warning',
+			applied: 'badge-success',
+			rejected: 'badge-error',
+			finished: 'badge-success'
+		};
+		return map[status ?? ''] ?? 'badge-ghost';
+	}
+
+	async function fetchExperiment() {
+		try {
+			const { data } = await api.get(`/experiments/${experimentId}`);
+			exp = data;
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to load experiment'));
+		}
+	}
+
+	async function fetchRuns() {
+		try {
+			const { data } = await api.get(`/experiments/${experimentId}/workflow-runs`);
+			runs = data;
+			if (selectedRunId === null && selectedRun) selectedRunId = selectedRun.id;
+		} catch {}
+	}
+
+	async function fetchDetectorStatuses() {
+		await Promise.all(
+			detectorNames.map(async (name) => {
+				const det = allDetectors.find((d: any) => d.name === name);
+				if (!det) return;
+				try {
+					const { data } = await api.get(`/detectors/${det.id}/status`);
+					detectorStatus = { ...detectorStatus, [name]: data };
+				} catch {}
+			})
+		);
+	}
+
+	async function pollDashboard() {
+		await fetchRuns();
+		await fetchDetectorStatuses();
+	}
+
+	function connectWs() {
+		const token = localStorage.getItem('access_token');
+		if (!token) return;
+		const wsUrl = `${apiBase().replace(/^http/, 'ws')}/experiments/ws/${experimentId}?token=${encodeURIComponent(token)}`;
+		ws = new WebSocket(wsUrl);
+		ws.onopen = () => (wsConnected = true);
+		ws.onclose = () => (wsConnected = false);
+		ws.onerror = () => (wsConnected = false);
+		ws.onmessage = (event) => {
+			try {
+				const msg = JSON.parse(event.data);
+				if (msg.type === 'hv_adjustment') {
+					lastAdjustment = msg;
+				} else if (msg.type === 'hv_trip' || msg.type === 'trip_alert') {
+					tripMessage = msg.message ?? 'HV trip reported';
+				} else if (msg.type === 'calibration_proposed') {
+					toast.success('Calibration proposal ready for review');
+					fetchArtifacts();
+				} else if (msg.type === 'disk_warning' || msg.type === 'disk_critical') {
+					toast.warning(msg.message ?? 'Disk warning');
+				}
+			} catch {}
+		};
+	}
+
+	async function runAction(action: 'pause' | 'resume' | 'stop') {
+		const run = selectedRun;
+		if (!run) return;
+		try {
+			await api.post(`/experiments/${experimentId}/workflow-runs/${run.id}/${action}`);
+			toast.success(`Run ${action} requested`);
+			await fetchRuns();
+		} catch (err) {
+			toast.error(formatApiError(err, `Failed to ${action} run`));
+		}
+	}
+
+	// ── Definition tab ────────────────────────────────────────────
+	let editorValue = $state('');
+	let preview: any = $state(null);
+	let previewError: string | null = $state(null);
+	let previewTimer: ReturnType<typeof setTimeout> | undefined;
+	let savingDefinition = $state(false);
+
+	async function loadVersions() {
+		try {
+			const { data } = await api.get(`/experiments/${experimentId}/definitions`);
+			versions = data;
+		} catch {}
+	}
+
+	async function loadVersion(versionId: number) {
+		try {
+			const { data } = await api.get(`/experiments/${experimentId}/definitions/${versionId}`);
+			editorValue = data.source_py || JSON.stringify(data.canonical_json, null, 2);
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to load definition version'));
+		}
+	}
+
+	async function runPreview() {
+		if (!editorValue.trim()) {
+			preview = null;
+			previewError = null;
+			return;
+		}
+		try {
+			const { data } = await api.post(`/experiments/${experimentId}/definitions/preview`, { source_py: editorValue });
+			preview = data;
+			previewError = null;
+		} catch (err: any) {
+			preview = null;
+			previewError = formatApiError(err, 'Preview failed');
+		}
+	}
+
+	$effect(() => {
+		// Debounced preview whenever the editor content changes.
+		void editorValue;
+		if (tab !== 'definition') return;
+		clearTimeout(previewTimer);
+		previewTimer = setTimeout(runPreview, 600);
+	});
+
+	async function saveDefinition() {
+		savingDefinition = true;
+		try {
+			await api.post(`/experiments/${experimentId}/definitions`, { source_py: editorValue });
+			toast.success('Definition version saved and activated');
+			await loadVersions();
+			await fetchExperiment();
+			await loadDetectorNames();
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to save definition'));
+		} finally {
+			savingDefinition = false;
+		}
+	}
+
+	async function loadDetectorNames() {
+		try {
+			const { data } = await api.get('/detectors');
+			allDetectors = data;
+		} catch {}
+		if (exp?.active_definition_version_id) {
+			try {
+				const { data } = await api.get(`/experiments/${experimentId}/definitions/${exp.active_definition_version_id}`);
+				const canonical = data.canonical_json ?? {};
+				detectorNames = (canonical.detectors ?? []).map((d: any) => d.name).filter(Boolean);
+			} catch {}
+		}
+	}
+
+	// ── Workflows tab ─────────────────────────────────────────────
+	let workflowForm = $state({ name: '', tasks_json: '[{"type": "wait", "params": {"duration_seconds": 10}}]', trip_policy_json: '{}' });
+	let editingWorkflowId: number | null = $state(null);
+	let scheduleForm = $state({ workflow_id: 0, name: '', trigger_type: 'interval', trigger_expr: '86400', missed_policy: 'skip', enabled: true });
+
+	async function fetchWorkflows() {
+		try {
+			workflows = (await api.get(`/experiments/${experimentId}/workflows`)).data;
+		} catch {}
+	}
+
+	async function fetchSchedules() {
+		try {
+			schedules = (await api.get(`/experiments/${experimentId}/schedules`)).data;
+		} catch {}
+	}
+
+	function parseJsonField(text: string, fallback: any) {
+		try {
+			return JSON.parse(text || 'null') ?? fallback;
+		} catch {
+			throw new Error('Invalid JSON in form');
+		}
+	}
+
+	async function saveWorkflow() {
+		let tasks: any, trip: any;
+		try {
+			tasks = parseJsonField(workflowForm.tasks_json, []);
+			trip = parseJsonField(workflowForm.trip_policy_json, {});
+		} catch (err: any) {
+			toast.error(err.message);
+			return;
+		}
+		try {
+			if (editingWorkflowId) {
+				await api.put(`/experiments/${experimentId}/workflows/${editingWorkflowId}`, { name: workflowForm.name, tasks_json: tasks, trip_policy_json: trip });
+			} else {
+				await api.post(`/experiments/${experimentId}/workflows`, { name: workflowForm.name, tasks_json: tasks, trip_policy_json: trip });
+			}
+			toast.success('Workflow saved');
+			editingWorkflowId = null;
+			workflowForm = { name: '', tasks_json: '[{"type": "wait", "params": {"duration_seconds": 10}}]', trip_policy_json: '{}' };
+			await fetchWorkflows();
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to save workflow'));
+		}
+	}
+
+	function editWorkflow(wf: any) {
+		editingWorkflowId = wf.id;
+		workflowForm = {
+			name: wf.name,
+			tasks_json: JSON.stringify(wf.tasks_json ?? [], null, 2),
+			trip_policy_json: JSON.stringify(wf.trip_policy_json ?? {}, null, 2)
+		};
+	}
+
+	async function deleteWorkflow(wfId: number) {
+		try {
+			await api.delete(`/experiments/${experimentId}/workflows/${wfId}`);
+			await fetchWorkflows();
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to delete workflow'));
+		}
+	}
+
+	async function startWorkflow(wfId: number) {
+		try {
+			await api.post(`/experiments/${experimentId}/workflows/${wfId}/start`);
+			toast.success('Workflow started');
+			tab = 'dashboard';
+			await fetchRuns();
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to start workflow'));
+		}
+	}
+
+	async function createSchedule() {
+		try {
+			await api.post(`/experiments/${experimentId}/schedules`, scheduleForm);
+			toast.success('Schedule created');
+			scheduleForm = { ...scheduleForm, name: '', trigger_expr: '86400' };
+			await fetchSchedules();
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to create schedule'));
+		}
+	}
+
+	async function deleteSchedule(schedId: number) {
+		try {
+			await api.delete(`/experiments/${experimentId}/schedules/${schedId}`);
+			await fetchSchedules();
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to delete schedule'));
+		}
+	}
+
+	// ── Calibrations & analysis ───────────────────────────────────
+	let reviewArtifact: any = $state(null);
+	let analysisForm = $state({ script_name: 'iv_knee_finder', files: '', params: '{}' });
+	let selectedJob: any = $state(null);
+	let jobTimer: ReturnType<typeof setInterval> | undefined;
+
+	async function fetchArtifacts() {
+		try {
+			artifacts = (await api.get(`/experiments/${experimentId}/calibrations`)).data;
+		} catch {}
+	}
+
+	async function fetchJobs() {
+		try {
+			jobs = (await api.get(`/experiments/${experimentId}/analysis-jobs`)).data;
+		} catch {}
+	}
+
+	async function fetchScripts() {
+		try {
+			scripts = (await api.get('/experiments/analysis-scripts')).data;
+			if (scripts.length && !scripts.find((s: any) => s.name === analysisForm.script_name)) {
+				analysisForm.script_name = scripts[0].name;
+			}
+		} catch {}
+	}
+
+	async function reviewCalibration(action: 'apply' | 'reject') {
+		if (!reviewArtifact) return;
+		try {
+			await api.post(`/experiments/${experimentId}/calibrations/${reviewArtifact.id}/${action}`);
+			toast.success(`Calibration ${action === 'apply' ? 'applied' : 'rejected'}`);
+			reviewArtifact = null;
+			await fetchArtifacts();
+		} catch (err) {
+			toast.error(formatApiError(err, `Failed to ${action} calibration`));
+		}
+	}
+
+	async function runAnalysisJob() {
+		let params: any = {};
+		try {
+			params = parseJsonField(analysisForm.params, {});
+		} catch {
+			toast.error('Invalid JSON in analysis params');
+			return;
+		}
+		const files = analysisForm.files.split(',').map((f) => f.trim()).filter(Boolean);
+		try {
+			const { data } = await api.post(`/experiments/${experimentId}/analysis-jobs`, {
+				script_name: analysisForm.script_name,
+				params_json: { files, params }
+			});
+			toast.success('Analysis job started');
+			selectedJob = data;
+			await fetchJobs();
+			startJobPolling();
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to start analysis job'));
+		}
+	}
+
+	function startJobPolling() {
+		stopJobPolling();
+		jobTimer = setInterval(async () => {
+			await fetchJobs();
+			if (selectedJob) {
+				try {
+					selectedJob = (await api.get(`/experiments/${experimentId}/analysis-jobs/${selectedJob.id}`)).data;
+				} catch {}
+			}
+			const active = jobs.some((j: any) => ['pending', 'running'].includes(j.status)) || ['pending', 'running'].includes(selectedJob?.status);
+			if (!active) stopJobPolling();
+		}, 3000);
+	}
+
+	function stopJobPolling() {
+		if (jobTimer) clearInterval(jobTimer);
+		jobTimer = undefined;
+	}
+
+	// ── Members ───────────────────────────────────────────────────
+	let memberForm = $state({ user_id: '', role: 'operator', notify_email: true, webhook_url: '' });
+
+	async function fetchMembers() {
+		try {
+			members = (await api.get(`/experiments/${experimentId}/members`)).data;
+		} catch {}
+	}
+
+	async function addMember() {
+		try {
+			await api.post(`/experiments/${experimentId}/members`, {
+				user_id: memberForm.user_id,
+				role: memberForm.role,
+				notify_email: memberForm.notify_email,
+				webhook_url: memberForm.webhook_url || null
+			});
+			toast.success('Member added');
+			memberForm = { user_id: '', role: 'operator', notify_email: true, webhook_url: '' };
+			await fetchMembers();
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to add member'));
+		}
+	}
+
+	async function updateMemberRole(userId: string, role: string) {
+		try {
+			await api.put(`/experiments/${experimentId}/members/${userId}`, { role });
+			await fetchMembers();
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to update member'));
+		}
+	}
+
+	async function removeMember(userId: string) {
+		try {
+			await api.delete(`/experiments/${experimentId}/members/${userId}`);
+			await fetchMembers();
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to remove member'));
+		}
+	}
+
+	// ── lifecycle ─────────────────────────────────────────────────
+	onMount(async () => {
+		await fetchExperiment();
+		await Promise.all([fetchWorkflows(), fetchSchedules(), fetchArtifacts(), fetchJobs(), fetchScripts(), fetchMembers(), loadDetectorNames(), loadVersions()]);
+		await pollDashboard();
+		connectWs();
+		pollTimer = setInterval(pollDashboard, 2000);
+		loading = false;
+	});
+
+	onDestroy(() => {
+		if (pollTimer) clearInterval(pollTimer);
+		stopJobPolling();
+		ws?.close();
+	});
+
+	function adjustmentOffset(): string | null {
+		if (!lastAdjustment || lastAdjustment.v_target === undefined || lastAdjustment.v_working === undefined) return null;
+		const delta = Number(lastAdjustment.v_target) - Number(lastAdjustment.v_working);
+		return `${delta >= 0 ? '+' : ''}${delta.toFixed(1)} V`;
+	}
+
+	function resultCharts(job: any): { title: string; labels: any[]; datasets: any[]; chartType: 'line' | 'bar' }[] {
+		const result = job?.result_json;
+		if (!result || result.error) return [];
+		const out: any[] = [];
+		const firstChannelWithPoints = (result.channels ?? []).find((c: any) => c.iv_points?.length);
+		if (firstChannelWithPoints) {
+			out.push({
+				title: 'I-V curve',
+				labels: firstChannelWithPoints.iv_points.map((p: any) => p.v_mon),
+				datasets: [{ label: 'I(V)', data: firstChannelWithPoints.iv_points.map((p: any) => p.i_mon) }],
+				chartType: 'line'
+			});
+		}
+		const firstModule = result.modules?.[0];
+		if (firstModule?.bins?.length > 1) {
+			const labels = firstModule.bins.slice(0, -1).map((b: number, i: number) => (b + firstModule.bins[i + 1]) / 2);
+			out.push({ title: `Time spectrum (${firstModule.module})`, labels, datasets: [{ label: 'counts', data: firstModule.counts }], chartType: 'bar' });
+		}
+		const stabilityChannel = result.channels?.find((c: any) => c.vmon?.v?.length);
+		if (stabilityChannel) {
+			out.push({
+				title: 'VMon over time',
+				labels: stabilityChannel.vmon.t_ms,
+				datasets: [
+					{ label: 'VMon', data: stabilityChannel.vmon.v },
+					{ label: 'IMon', data: stabilityChannel.imon.v }
+				],
+				chartType: 'line'
+			});
+		}
+		return out;
+	}
+</script>
+
+<svelte:head>
+	<title>{exp?.name ?? 'Experiment'} · LFNP DAQ</title>
+</svelte:head>
+
+<div class="mx-auto w-full max-w-7xl p-4">
+	{#if loading}
+		<div class="flex justify-center p-10"><span class="loading loading-spinner loading-lg"></span></div>
+	{:else if !exp}
+		<div class="alert alert-error">Experiment not found.</div>
+	{:else}
+		<h1 class="mb-1 text-2xl font-bold">{exp.name}</h1>
+		<p class="mb-4 text-sm opacity-70">{exp.description || 'No description'} · definition v{exp.active_definition_version_id ?? 'none'}</p>
+
+		{#if tripMessage}
+			<div class="alert alert-error mb-4">
+				<AlertTriangle size={18} />
+				<span><strong>Trip:</strong> {tripMessage}</span>
+				<button class="btn btn-sm" onclick={() => (tripMessage = null)}>Dismiss</button>
+			</div>
+		{/if}
+
+		<div role="tablist" class="tabs tabs-boxed mb-4">
+			{#each [['dashboard', 'Dashboard'], ['definition', 'Definition'], ['workflows', 'Workflows'], ['calibrations', 'Calibrations & Analysis'], ['members', 'Members']] as [id, label]}
+				<button role="tab" class="tab" class:tab-active={tab === id} onclick={() => (tab = id as Tab)}>{label}</button>
+			{/each}
+		</div>
+
+		{#if tab === 'dashboard'}
+			<div class="flex flex-col gap-4">
+				<div class="card bg-base-200">
+					<div class="card-body">
+						<div class="flex flex-wrap items-center gap-2">
+							<h2 class="text-lg font-semibold">Workflow run</h2>
+							{#if selectedRun}
+								<span class="badge {badge(selectedRun.effective_status)}">{selectedRun.effective_status}</span>
+								{#if selectedRun.live?.task_state}<span class="badge badge-outline">{selectedRun.live.task_state}</span>{/if}
+								<span class="text-xs opacity-60">{wsConnected ? 'WS connected' : 'WS disconnected'}</span>
+							{:else}
+								<span class="text-sm opacity-60">No runs yet — start one from the Workflows tab.</span>
+							{/if}
+							<div class="ml-auto flex gap-2">
+								<button class="btn btn-sm" onclick={() => runAction('pause')} disabled={!selectedRun?.live}><Pause size={14} /> Pause</button>
+								<button class="btn btn-sm" onclick={() => runAction('resume')} disabled={!selectedRun?.live}><Play size={14} /> Resume</button>
+								<button class="btn btn-sm btn-error" onclick={() => runAction('stop')} disabled={!selectedRun?.live}><Square size={14} /> Emergency stop</button>
+								<button class="btn btn-sm btn-ghost" onclick={pollDashboard}><RefreshCw size={14} /></button>
+							</div>
+						</div>
+						{#if selectedRun?.live?.current_task_type}
+							<p class="text-sm opacity-70">Current task: <code>{selectedRun.live.current_task_type}</code> (step {(selectedRun.live.current_task_index ?? 0) + 1})</p>
+						{/if}
+						{#if lastAdjustment}
+							<p class="text-sm">
+								Last HV adjustment: <code>{lastAdjustment.detector}</code> ch{lastAdjustment.channel ?? '?'}
+								{adjustmentOffset() ? `Δ ${adjustmentOffset()}` : ''}
+								{#if lastAdjustment.dry_run}<span class="badge badge-warning badge-sm ml-1">dry-run</span>{/if}
+								<span class="badge badge-outline badge-sm ml-1">{lastAdjustment.status}</span>
+							</p>
+						{/if}
+					</div>
+				</div>
+
+				<div>
+					<h2 class="mb-2 text-lg font-semibold">Detectors</h2>
+					{#if detectorNames.length === 0}
+						<div class="alert">No detectors in the active definition. Save a definition referencing detectors to see live status here.</div>
+					{:else}
+						<div class="grid gap-3 md:grid-cols-2">
+							{#each detectorNames as name (name)}
+								{@const status = detectorStatus[name]}
+								<div class="card bg-base-200">
+									<div class="card-body">
+										<div class="flex items-center gap-2">
+											<h3 class="font-semibold">{name}</h3>
+											<span class="badge {badge(status?.state)}">{status?.state ?? '—'}</span>
+										</div>
+										{#if status?.channels?.length}
+											<table class="table-zebra table table-xs w-full">
+												<thead><tr><th>Ch</th><th>VSet</th><th>VMon</th><th>IMon</th><th>State</th></tr></thead>
+												<tbody>
+													{#each status.channels as ch}
+														<tr>
+															<td>{ch.label || ch.channel}</td>
+															<td>{ch.vset ?? '—'}</td>
+															<td>{ch.vmon ?? '—'}</td>
+															<td>{ch.imon ?? '—'}</td>
+															<td><span class="badge badge-xs {ch.tripped ? 'badge-error' : ch.ramping ? 'badge-warning' : ch.is_on ? 'badge-success' : 'badge-neutral'}">{ch.tripped ? 'trip' : ch.ramping ? 'ramping' : ch.is_on ? 'on' : 'off'}</span></td>
+														</tr>
+													{/each}
+												</tbody>
+											</table>
+										{:else}
+											<p class="text-sm opacity-60">No live data yet.</p>
+										{/if}
+									</div>
+								</div>
+							{/each}
+						</div>
+					{/if}
+				</div>
+			</div>
+
+		{:else if tab === 'definition'}
+			<div class="flex flex-col gap-4">
+				<div class="flex flex-wrap items-center gap-2">
+					<select class="select select-bordered" onchange={(e) => loadVersion(Number((e.target as HTMLSelectElement).value))}>
+						<option value="">New definition…</option>
+						{#each versions as v (v.id)}
+							<option value={v.id}>v{v.version_number} · {String(v.content_hash).slice(0, 8)}{v.id === exp.active_definition_version_id ? ' (active)' : ''}</option>
+						{/each}
+					</select>
+					<button class="btn btn-primary btn-sm" disabled={savingDefinition} onclick={saveDefinition}>
+						{#if savingDefinition}<span class="loading loading-spinner loading-sm"></span>{/if} Save &amp; activate
+					</button>
+					<span class="text-xs opacity-60">Preview runs automatically as you type.</span>
+				</div>
+				<DefinitionEditor bind:value={editorValue} detectorNames={allDetectors.map((d: any) => d.name)} />
+				{#if previewError}
+					<div class="alert alert-error">{previewError}</div>
+				{:else if preview}
+					<div class="card bg-base-200">
+						<div class="card-body">
+							<h3 class="font-semibold">Plan preview {preview.changed ? '(changed vs active)' : '(no changes)'}</h3>
+							{#if preview.experiment}
+								<p class="text-sm">Detectors: {(preview.experiment.detectors ?? []).map((d: any) => d.name).join(', ') || '—'}</p>
+								<p class="text-sm">VME crates: {preview.experiment.vme_crates?.length ?? 0} · Digitizers: {preview.experiment.digitizers?.length ?? 0} · Readout groups: {preview.experiment.readout_groups?.length ?? 0}</p>
+							{/if}
+							{#if preview.diff?.length}
+								<div class="mt-2 max-h-64 overflow-auto font-mono text-xs">
+									{#each preview.diff as change}
+										<p><span class="opacity-60">{change.path}</span>: {JSON.stringify(change.before)?.slice(0, 120) ?? '∅'} → {JSON.stringify(change.after)?.slice(0, 120) ?? '∅'}</p>
+									{/each}
+								</div>
+							{/if}
+						</div>
+					</div>
+				{/if}
+			</div>
+
+		{:else if tab === 'workflows'}
+			<div class="flex flex-col gap-6">
+				<div>
+					<h2 class="mb-2 text-lg font-semibold">Workflows</h2>
+					<div class="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+						<table class="table-zebra table w-full">
+							<thead><tr><th>Name</th><th>Tasks</th><th></th></tr></thead>
+							<tbody>
+								{#each workflows as wf (wf.id)}
+									<tr>
+										<td class="font-semibold">{wf.name}</td>
+										<td class="font-mono text-xs">{(wf.tasks_json ?? []).map((t: any) => t.type).join(' → ')}</td>
+										<td class="whitespace-nowrap">
+											<button class="btn btn-xs btn-success" onclick={() => startWorkflow(wf.id)}><Play size={12} /> Start</button>
+											<button class="btn btn-xs btn-ghost" onclick={() => editWorkflow(wf)}>Edit</button>
+											<button class="btn btn-xs btn-ghost text-error" onclick={() => deleteWorkflow(wf.id)}><Trash2 size={12} /></button>
+										</td>
+									</tr>
+								{:else}
+									<tr><td colspan="3" class="opacity-60">No workflows yet.</td></tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+					<div class="card mt-3 bg-base-200">
+						<div class="card-body gap-2">
+							<h3 class="font-semibold">{editingWorkflowId ? 'Edit workflow' : 'New workflow'}</h3>
+							<input class="input input-bordered w-full" placeholder="Workflow name" bind:value={workflowForm.name} />
+							<label class="text-xs opacity-60">Tasks JSON ([{'{'}"type": ..., "params": {'{'}}{'}'}])</label>
+							<textarea class="textarea textarea-bordered h-32 w-full font-mono text-xs" bind:value={workflowForm.tasks_json}></textarea>
+							<label class="text-xs opacity-60">Trip policy JSON</label>
+							<textarea class="textarea textarea-bordered h-16 w-full font-mono text-xs" bind:value={workflowForm.trip_policy_json}></textarea>
+							<div class="flex gap-2">
+								<button class="btn btn-primary btn-sm" onclick={saveWorkflow}>Save workflow</button>
+								{#if editingWorkflowId}<button class="btn btn-ghost btn-sm" onclick={() => (editingWorkflowId = null)}>Cancel edit</button>{/if}
+							</div>
+						</div>
+					</div>
+				</div>
+
+				<div>
+					<h2 class="mb-2 text-lg font-semibold">Schedules</h2>
+					<div class="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+						<table class="table-zebra table w-full">
+							<thead><tr><th>Name</th><th>Workflow</th><th>Trigger</th><th>Missed</th><th>Next run</th><th></th></tr></thead>
+							<tbody>
+								{#each schedules as sched (sched.id)}
+									<tr>
+										<td>{sched.name || '—'}</td>
+										<td>{workflows.find((w: any) => w.id === sched.workflow_id)?.name ?? sched.workflow_id}</td>
+										<td class="font-mono text-xs">{sched.trigger_type}: {sched.trigger_expr}</td>
+										<td>{sched.missed_policy}</td>
+										<td>{sched.next_run_at ?? '—'}</td>
+										<td><button class="btn btn-xs btn-ghost text-error" onclick={() => deleteSchedule(sched.id)}><Trash2 size={12} /></button></td>
+									</tr>
+								{:else}
+									<tr><td colspan="6" class="opacity-60">No schedules yet.</td></tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+					<div class="card mt-3 bg-base-200">
+						<div class="card-body gap-2">
+							<h3 class="font-semibold">New schedule</h3>
+							<div class="grid gap-2 md:grid-cols-3">
+								<select class="select select-bordered" bind:value={scheduleForm.workflow_id}>
+									<option value={0} disabled>Workflow…</option>
+									{#each workflows as wf (wf.id)}<option value={wf.id}>{wf.name}</option>{/each}
+								</select>
+								<input class="input input-bordered" placeholder="Name (optional)" bind:value={scheduleForm.name} />
+								<select class="select select-bordered" bind:value={scheduleForm.trigger_type}>
+									<option value="interval">Interval (seconds)</option>
+									<option value="cron">Cron (5 fields)</option>
+								</select>
+								<input class="input input-bordered font-mono" placeholder={scheduleForm.trigger_type === 'cron' ? '0 3 * * *' : '86400'} bind:value={scheduleForm.trigger_expr} />
+								<select class="select select-bordered" bind:value={scheduleForm.missed_policy}>
+									<option value="skip">Skip missed</option>
+									<option value="run_once_when_free">Run once when free</option>
+								</select>
+								<label class="label cursor-pointer justify-start gap-2">
+									<input type="checkbox" class="toggle toggle-sm" bind:checked={scheduleForm.enabled} /> Enabled
+								</label>
+							</div>
+							<button class="btn btn-primary btn-sm" onclick={createSchedule}><Plus size={14} /> Create schedule</button>
+						</div>
+					</div>
+				</div>
+
+				<div>
+					<h2 class="mb-2 text-lg font-semibold">Runs</h2>
+					<div class="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+						<table class="table-zebra table w-full">
+							<thead><tr><th>Run</th><th>Workflow</th><th>Status</th><th>Started</th></tr></thead>
+							<tbody>
+								{#each runs as run (run.id)}
+									<tr class="cursor-pointer" class:bg-base-200={selectedRunId === run.id} onclick={() => (selectedRunId = run.id)}>
+										<td>#{run.id}</td>
+										<td>{workflows.find((w: any) => w.id === run.workflow_id)?.name ?? run.workflow_id ?? '—'}</td>
+										<td><span class="badge {badge(run.effective_status)}">{run.effective_status}</span></td>
+										<td>{run.started_at ?? '—'}</td>
+									</tr>
+								{:else}
+									<tr><td colspan="4" class="opacity-60">No runs yet.</td></tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				</div>
+			</div>
+
+		{:else if tab === 'calibrations'}
+			<div class="flex flex-col gap-6">
+				<div>
+					<h2 class="mb-2 text-lg font-semibold">Calibration artifacts</h2>
+					<div class="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+						<table class="table-zebra table w-full">
+							<thead><tr><th>ID</th><th>Kind</th><th>Status</th><th>Created</th><th></th></tr></thead>
+							<tbody>
+								{#each artifacts as artifact (artifact.id)}
+									<tr>
+										<td>#{artifact.id}</td>
+										<td class="font-mono text-xs">{artifact.kind}</td>
+										<td><span class="badge {badge(artifact.status)}">{artifact.status}</span></td>
+										<td>{artifact.created_at ?? '—'}</td>
+										<td><button class="btn btn-xs" onclick={() => (reviewArtifact = artifact)}>Review</button></td>
+									</tr>
+								{:else}
+									<tr><td colspan="5" class="opacity-60">No calibration artifacts yet.</td></tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				</div>
+
+				<div>
+					<h2 class="mb-2 text-lg font-semibold">Analysis</h2>
+					<div class="card bg-base-200">
+						<div class="card-body gap-2">
+							<div class="grid gap-2 md:grid-cols-3">
+								<select class="select select-bordered" bind:value={analysisForm.script_name}>
+									{#each scripts as script (script.name)}<option value={script.name}>{script.name}</option>{/each}
+								</select>
+								<input class="input input-bordered font-mono text-xs" placeholder="Files (comma-separated DAQ paths)" bind:value={analysisForm.files} />
+								<input class="input input-bordered font-mono text-xs" placeholder="Params JSON" bind:value={analysisForm.params} />
+							</div>
+							<p class="text-xs opacity-60">{scripts.find((s: any) => s.name === analysisForm.script_name)?.description ?? ''}</p>
+							<button class="btn btn-primary btn-sm" onclick={runAnalysisJob}><Play size={14} /> Run analysis</button>
+						</div>
+					</div>
+
+					<div class="mt-3 overflow-x-auto rounded-box border border-base-300 bg-base-100">
+						<table class="table-zebra table w-full">
+							<thead><tr><th>Job</th><th>Script</th><th>Status</th><th></th></tr></thead>
+							<tbody>
+								{#each jobs as job (job.id)}
+									<tr class="cursor-pointer" class:bg-base-200={selectedJob?.id === job.id} onclick={() => { selectedJob = job; startJobPolling(); }}>
+										<td>#{job.id}</td>
+										<td class="font-mono text-xs">{job.script_name}</td>
+										<td><span class="badge {badge(job.status)}">{job.status}</span></td>
+										<td><button class="btn btn-xs btn-ghost" onclick={() => { selectedJob = job; startJobPolling(); }}>View</button></td>
+									</tr>
+								{:else}
+									<tr><td colspan="4" class="opacity-60">No analysis jobs yet.</td></tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+
+					{#if selectedJob}
+						<div class="card mt-3 bg-base-200">
+							<div class="card-body">
+								<h3 class="font-semibold">Job #{selectedJob.id} · {selectedJob.script_name} · {selectedJob.status}</h3>
+								{#if selectedJob.result_json?.error}
+									<div class="alert alert-error">{selectedJob.result_json.error}</div>
+								{:else if selectedJob.result_json}
+									{#key selectedJob.id + selectedJob.status}
+										{#each resultCharts(selectedJob) as chart}
+											<ResultChart title={chart.title} labels={chart.labels} datasets={chart.datasets} chartType={chart.chartType} />
+										{/each}
+									{/key}
+									<details class="mt-2">
+										<summary class="cursor-pointer text-sm">Raw result JSON</summary>
+										<pre class="mt-2 max-h-80 overflow-auto rounded bg-base-100 p-3 text-xs">{JSON.stringify(selectedJob.result_json, null, 2)}</pre>
+									</details>
+								{:else}
+									<p class="text-sm opacity-60">Waiting for the DAQ runner…</p>
+								{/if}
+							</div>
+						</div>
+					{/if}
+				</div>
+			</div>
+
+		{:else if tab === 'members'}
+			<div class="flex flex-col gap-4">
+				<div class="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+					<table class="table-zebra table w-full">
+						<thead><tr><th>User ID</th><th>Role</th><th>Notify email</th><th>Webhook</th><th></th></tr></thead>
+						<tbody>
+							{#each members as member (member.user_id)}
+								<tr>
+									<td class="font-mono text-xs">{member.user_id}</td>
+									<td>
+										<select class="select select-bordered select-xs" value={member.role} onchange={(e) => updateMemberRole(member.user_id, (e.target as HTMLSelectElement).value)}>
+											<option value="owner">owner</option>
+											<option value="editor">editor</option>
+											<option value="operator">operator</option>
+										</select>
+									</td>
+									<td>{member.notify_email ? '✓' : '—'}</td>
+									<td class="max-w-40 truncate font-mono text-xs">{member.webhook_url ?? '—'}</td>
+									<td><button class="btn btn-xs btn-ghost text-error" onclick={() => removeMember(member.user_id)}><Trash2 size={12} /></button></td>
+								</tr>
+							{:else}
+								<tr><td colspan="5" class="opacity-60">No members loaded.</td></tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+				<div class="card bg-base-200">
+					<div class="card-body gap-2">
+						<h3 class="font-semibold">Add member</h3>
+						<div class="grid gap-2 md:grid-cols-4">
+							<input class="input input-bordered font-mono text-xs" placeholder="User UUID (Admin → Users)" bind:value={memberForm.user_id} />
+							<select class="select select-bordered" bind:value={memberForm.role}>
+								<option value="editor">editor</option>
+								<option value="operator">operator</option>
+							</select>
+							<label class="label cursor-pointer justify-start gap-2"><input type="checkbox" class="toggle toggle-sm" bind:checked={memberForm.notify_email} /> Notify email</label>
+							<input class="input input-bordered font-mono text-xs" placeholder="Webhook URL (optional)" bind:value={memberForm.webhook_url} />
+						</div>
+						<button class="btn btn-primary btn-sm" onclick={addMember}><Plus size={14} /> Add member</button>
+					</div>
+				</div>
+			</div>
+		{/if}
+	{/if}
+</div>
+
+{#if reviewArtifact}
+	<div class="modal modal-open">
+		<div class="modal-box max-w-3xl">
+			<h3 class="text-lg font-bold">Calibration artifact #{reviewArtifact.id} <span class="badge {badge(reviewArtifact.status)} ml-2">{reviewArtifact.status}</span></h3>
+			<p class="mt-1 text-sm opacity-70">{reviewArtifact.kind} · created {reviewArtifact.created_at ?? '—'}</p>
+
+			{#if reviewArtifact.proposed_changes_json?.length}
+				<table class="table-zebra table mt-3 w-full">
+					<thead><tr><th>Channel</th><th>Old working value</th><th>Proposed</th></tr></thead>
+					<tbody>
+						{#each reviewArtifact.proposed_changes_json as change}
+							<tr>
+								<td class="font-mono text-xs">{change.channel_label || change.channel_id}</td>
+								<td>{change.old_working_value ?? '—'} V</td>
+								<td class="font-semibold">{change.new_working_value ?? '—'} V</td>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			{:else}
+				<p class="mt-3 text-sm opacity-70">No working-value changes proposed (summary artifact).</p>
+			{/if}
+
+			{#if reviewArtifact.metrics_json?.channels?.find((c: any) => c.iv_points?.length)}
+				{@const firstIv = reviewArtifact.metrics_json.channels.find((c: any) => c.iv_points?.length)}
+				<div class="mt-3">
+					<ResultChart
+						title="I-V curve"
+						labels={firstIv.iv_points.map((p: any) => p.v_mon)}
+						datasets={[{ label: 'I(V)', data: firstIv.iv_points.map((p: any) => p.i_mon) }]}
+						chartType="line"
+					/>
+				</div>
+			{/if}
+
+			{#if reviewArtifact.metrics_json?.channels?.length}
+				<div class="mt-3 max-h-56 overflow-auto">
+					<table class="table-zebra table table-xs w-full">
+						<thead><tr><th>Channel</th><th>Mean</th><th>RMS</th><th>Knee</th></tr></thead>
+						<tbody>
+							{#each reviewArtifact.metrics_json.channels.slice(0, 20) as ch}
+								<tr>
+									<td class="font-mono text-xs">{ch.channel_label || ch.channel || ch.module}</td>
+									<td>{ch.mean ?? '—'}</td>
+									<td>{ch.rms ?? '—'}</td>
+									<td>{ch.knee_voltage ?? '—'}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
+
+			<div class="modal-action">
+				<button class="btn btn-ghost" onclick={() => (reviewArtifact = null)}>Close</button>
+				<button class="btn btn-error btn-outline" disabled={reviewArtifact.status !== 'proposed'} onclick={() => reviewCalibration('reject')}>Reject</button>
+				<button class="btn btn-success" disabled={reviewArtifact.status !== 'proposed'} onclick={() => reviewCalibration('apply')}>Apply proposal</button>
+			</div>
+		</div>
+	</div>
+{/if}

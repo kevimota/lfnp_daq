@@ -572,6 +572,34 @@ async def resume_workflow_run(experiment_id: int, wfr_id: int, session: SessionD
     return await _workflow_run_action(experiment_id, wfr_id, "resume", session, current_user, "running")
 
 
+async def _run_with_live(session, run: WorkflowRun) -> dict:
+    payload = _dump(run)
+    live = None
+    try:
+        live = await _daq_request("GET", f"/workflow-runs/{run.id}/status")
+    except HTTPException:
+        live = None
+    payload["live"] = live
+    payload["effective_status"] = (live or {}).get("experiment_state") or run.status
+    return payload
+
+
+@router.get("/{experiment_id}/workflow-runs")
+async def list_workflow_runs(experiment_id: int, session: SessionDep, current_user: CurrentUser):
+    _require_experiment(session, experiment_id, current_user)
+    runs = session.exec(
+        select(WorkflowRun).where(WorkflowRun.experiment_id == experiment_id).order_by(WorkflowRun.created_at.desc())  # type: ignore[attr-defined]
+    ).all()
+    return [await _run_with_live(session, run) for run in runs]
+
+
+@router.get("/{experiment_id}/workflow-runs/{wfr_id}")
+async def get_workflow_run(experiment_id: int, wfr_id: int, session: SessionDep, current_user: CurrentUser):
+    _require_experiment(session, experiment_id, current_user)
+    run = _get_run(session, experiment_id, wfr_id)
+    return await _run_with_live(session, run)
+
+
 # ── schedules ─────────────────────────────────────────────────────
 
 
