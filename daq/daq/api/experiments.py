@@ -1,0 +1,243 @@
+"""DAQ experiment endpoints (design §10.2) — proxied by the backend."""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
+from ..experiment.loader import LoaderError, preview_definition
+from ..experiment.orchestrator import get_orchestrator
+from ..experiment.validator import SecurityViolation
+
+_LOG = logging.getLogger("daq.api.experiments")
+router = APIRouter(prefix="/experiments", tags=["Experiments"])
+
+SESSION_FACTORY: Any = None  # test hook; defaults to core.db.get_session
+
+
+def _session_factory():
+    if SESSION_FACTORY is not None:
+        return SESSION_FACTORY
+    from ..core.db import get_session
+
+    return get_session
+
+
+class PreviewRequest(BaseModel):
+    source_py: str
+
+
+class StartRequest(BaseModel):
+    workflow_run_id: int
+    experiment_id: int
+    definition_version_id: Optional[int] = None
+    definition: dict[str, Any]
+    tasks: list[dict[str, Any]] = []
+    trip_policy: dict[str, Any] = {}
+    workflow_id: Optional[int] = None
+
+
+class CalibrationReviewRequest(BaseModel):
+    reviewed_by_user_id: Optional[str] = None
+
+
+@router.post("/definitions/preview")
+async def preview(req: PreviewRequest):
+    try:
+        return await preview_definition(req.source_py)
+    except (LoaderError, SecurityViolation, TimeoutError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.post("/workflow-runs/start", status_code=201)
+def start_workflow(req: StartRequest):
+    orch = get_orchestrator()
+    try:
+        ctx = orch.start_workflow(
+            experiment_id=req.experiment_id,
+            workflow_run_id=req.workflow_run_id,
+            definition_version_id=req.definition_version_id or 0,
+            tasks=req.tasks,
+            experiment=req.definition,
+            workflow_id=req.workflow_id,
+            persist=True,
+            trigger_source="api",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    return {"workflow_run_id": ctx.workflow_run_id, "status": "running", "data_path": ctx.data_path}
+
+
+def _context_or_404(workflow_run_id: int):
+    ctx = get_orchestrator().get_context(workflow_run_id)
+    if ctx is None:
+        raise HTTPException(status_code=404, detail="Workflow run not active")
+    return ctx
+
+
+@router.post("/workflow-runs/{workflow_run_id}/stop")
+def stop_workflow(workflow_run_id: int):
+    ctx = _context_or_404(workflow_run_id)
+    get_orchestrator().stop_workflow(workflow_run_id)
+    return {"workflow_run_id": workflow_run_id, "status": "stopping"}
+
+
+@router.post("/workflow-runs/{workflow_run_id}/pause")
+def pause_workflow(workflow_run_id: int):
+    _context_or_404(workflow_run_id)
+    if not get_orchestrator().pause_workflow(workflow_run_id):
+        raise HTTPException(status_code=409, detail="Workflow cannot be paused in its current state")
+    return {"workflow_run_id": workflow_run_id, "status": "paused"}
+
+
+@router.post("/workflow-runs/{workflow_run_id}/resume")
+def resume_workflow(workflow_run_id: int):
+    _context_or_404(workflow_run_id)
+    if not get_orchestrator().resume_workflow(workflow_run_id):
+        raise HTTPException(status_code=409, detail="Workflow cannot be resumed in its current state")
+    return {"workflow_run_id": workflow_run_id, "status": "running"}
+
+
+@router.get("/workflow-runs/{workflow_run_id}/status")
+def workflow_status(workflow_run_id: int):
+    ctx = _context_or_404(workflow_run_id)
+    orch = get_orchestrator()
+    return {
+        "workflow_run_id": ctx.workflow_run_id,
+        "experiment_id": ctx.experiment_id,
+        "experiment_state": ctx.experiment_fsm.state.value,
+        "task_state": ctx.task_fsm.state.value,
+        "current_task_index": ctx.current_task_index,
+        "current_task_type": ctx.current_task_type,
+        "error": ctx.error,
+        "locks": [list(map(str, lock.resource_key)) for lock in orch._arbiter.get_workflow_locks(ctx.workflow_run_id)],
+    }
+
+
+def _run_file(ctx, name: str) -> Path:
+    base = Path(ctx.data_path).resolve()
+    target = (base / name).resolve()
+    if not str(target).startswith(str(base) + "/") and target != base:
+        raise HTTPException(status_code=400, detail="Invalid file name")
+    return target
+
+
+@router.get("/workflow-runs/{workflow_run_id}/manifest")
+def workflow_manifest(workflow_run_id: int):
+    ctx = _context_or_404(workflow_run_id)
+    path = Path(ctx.data_path) / "manifest.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Manifest not found")
+    import json
+
+    return json.loads(path.read_text())
+
+
+@router.get("/workflow-runs/{workflow_run_id}/log")
+def workflow_log(workflow_run_id: int):
+    ctx = _context_or_404(workflow_run_id)
+    path = Path(ctx.data_path) / "daq.log"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Log not found")
+    from fastapi.responses import PlainTextResponse
+
+    return PlainTextResponse(path.read_text(errors="replace"))
+
+
+@router.get("/workflow-runs/{workflow_run_id}/files")
+def workflow_files(workflow_run_id: int):
+    ctx = _context_or_404(workflow_run_id)
+    base = Path(ctx.data_path)
+    files = []
+    if base.exists():
+        for path in sorted(base.rglob("*")):
+            if path.is_file():
+                files.append({"name": str(path.relative_to(base)), "size": path.stat().st_size})
+    return files
+
+
+@router.get("/workflow-runs/{workflow_run_id}/files/{name:path}")
+def workflow_file_download(workflow_run_id: int, name: str):
+    ctx = _context_or_404(workflow_run_id)
+    path = _run_file(ctx, name)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+    return FileResponse(path, filename=path.name)
+
+
+def _reviewed_by(value: Optional[str]):
+    if not value:
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, TypeError):
+        return None
+
+
+def _serialize_artifact(row) -> dict:
+    return {
+        "id": row.id,
+        "workflow_run_id": row.workflow_run_id,
+        "task_run_id": row.task_run_id,
+        "experiment_id": row.experiment_id,
+        "detector_id": row.detector_id,
+        "kind": row.kind,
+        "status": row.status,
+        "metrics_json": row.metrics_json,
+        "proposed_changes_json": row.proposed_changes_json,
+        "source_data_path": row.source_data_path,
+        "created_at": row.created_at.isoformat() if getattr(row, "created_at", None) else None,
+        "reviewed_by_user_id": str(row.reviewed_by_user_id) if getattr(row, "reviewed_by_user_id", None) else None,
+        "reviewed_at": row.reviewed_at.isoformat() if getattr(row, "reviewed_at", None) else None,
+    }
+
+
+def _review_calibration(cal_id: int, action: str, req: CalibrationReviewRequest):
+    from ..core.db import CalibrationArtifact, DetectorChannel
+
+    factory = _session_factory()
+    with factory() as session:
+        row = session.get(CalibrationArtifact, cal_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="Calibration artifact not found")
+        if row.status != "proposed":
+            raise HTTPException(status_code=409, detail=f"Artifact already reviewed (status={row.status!r})")
+        if action == "apply":
+            from ..experiment.calibration import _ps_interfaces_from_db, review_proposed_changes
+
+            changes = list(row.proposed_changes_json or [])
+            ps_ids = set()
+            for change in changes:
+                channel = session.get(DetectorChannel, int(change["channel_id"]))
+                if channel is None:
+                    raise HTTPException(status_code=404, detail=f"Detector channel {change.get('channel_id')} not found")
+                ps_ids.add(int(channel.power_supply_id))
+            interfaces = _ps_interfaces_from_db(session, ps_ids) if ps_ids else {}
+            try:
+                review_proposed_changes(changes, ps_interfaces=interfaces, session_factory=factory)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc))
+        row.status = "applied" if action == "apply" else "rejected"
+        row.reviewed_by_user_id = _reviewed_by(req.reviewed_by_user_id)
+        row.reviewed_at = datetime.now(UTC)
+        session.add(row)
+        session.commit()
+        session.refresh(row)
+        return _serialize_artifact(row)
+
+
+@router.post("/calibrations/{cal_id}/apply")
+def apply_calibration(cal_id: int, req: CalibrationReviewRequest):
+    return _review_calibration(cal_id, "apply", req)
+
+
+@router.post("/calibrations/{cal_id}/reject")
+def reject_calibration(cal_id: int, req: CalibrationReviewRequest):
+    return _review_calibration(cal_id, "reject", req)

@@ -1,0 +1,175 @@
+"""External notifications for experiment events (design §8.4, Milestone 7).
+
+CRITICAL events (HV trip, DAQ restart during a run, disk <2%) always deliver.
+WARNING/INFO are rate-limited per experiment (default 1 per 5 minutes;
+subsequent events in the window are coalesced away — shortcut: upgrade to a
+digest queue when operators miss detail). Transports: stdlib ``smtplib`` for
+email (SMTP_* env config) and ``httpx`` webhooks (Telegram/Slack/Discord).
+Recipient preferences come from ``experiment_member`` rows.
+"""
+
+from __future__ import annotations
+
+import inspect
+import logging
+import os
+import time
+from email.message import EmailMessage
+from typing import Any, Callable, Optional
+
+_LOG = logging.getLogger("daq.experiment.notifications")
+
+CRITICAL = "critical"
+WARNING = "warning"
+INFO = "info"
+
+_WARNING_STATUSES = {"stale_sensor_hold", "formula_error", "write_failed"}
+
+
+def classify_event(event_type: str, payload: Optional[dict] = None) -> Optional[str]:
+    """Map an internal event to a notification category (or None to skip)."""
+    payload = payload or {}
+    status = str(payload.get("status") or "")
+    if event_type in ("hv_trip", "trip_alert") or status == "tripped":
+        return CRITICAL
+    if event_type == "disk_warning":
+        free_fraction = payload.get("free_fraction")
+        try:
+            if free_fraction is not None and float(free_fraction) < 0.02:
+                return CRITICAL
+        except (TypeError, ValueError):
+            pass
+        return WARNING
+    if event_type == "hv_adjustment" and status in _WARNING_STATUSES:
+        return WARNING
+    if event_type in ("calibration_proposed", "workflow_finished"):
+        return INFO
+    if event_type == "workflow_failed":
+        return WARNING
+    return None
+
+
+class NotificationService:
+    """Send rate-limited email/webhook notifications to experiment members."""
+
+    def __init__(
+        self,
+        *,
+        smtp_host: Optional[str] = None,
+        smtp_port: int = 587,
+        smtp_user: Optional[str] = None,
+        smtp_password: Optional[str] = None,
+        smtp_from: Optional[str] = None,
+        use_tls: bool = True,
+        rate_limit_seconds: float = 300.0,
+        session_factory: Any = None,
+        monotonic_fn: Callable[[], float] = time.monotonic,
+        send_email_fn: Optional[Callable[[str, str, str, str], Any]] = None,
+        post_webhook_fn: Optional[Callable[[str, dict], Any]] = None,
+    ):
+        self.smtp_host = smtp_host if smtp_host is not None else os.getenv("SMTP_HOST") or None
+        self.smtp_port = int(smtp_port or os.getenv("SMTP_PORT") or 587)
+        self.smtp_user = smtp_user if smtp_user is not None else os.getenv("SMTP_USER") or None
+        self.smtp_password = smtp_password if smtp_password is not None else os.getenv("SMTP_PASSWORD") or None
+        self.smtp_from = smtp_from or os.getenv("SMTP_FROM") or self.smtp_user
+        self.use_tls = use_tls
+        self.rate_limit_seconds = float(rate_limit_seconds)
+        self._session_factory = session_factory
+        self._monotonic = monotonic_fn
+        self._send_email_fn = send_email_fn or self._smtp_send
+        self._post_webhook_fn = post_webhook_fn or self._httpx_post
+        self._last_sent: dict[tuple[int, str], float] = {}
+
+    # -- recipients --------------------------------------------------
+
+    def _recipients(self, experiment_id: int) -> list[dict]:
+        try:
+            from sqlmodel import select
+
+            from ..core.db import ExperimentMember, User, get_session
+
+            factory = self._session_factory or get_session
+            recipients = []
+            with factory() as session:
+                members = session.exec(
+                    select(ExperimentMember).where(ExperimentMember.experiment_id == int(experiment_id))
+                ).all()
+                for member in members:
+                    email = None
+                    if member.notify_email:
+                        user = session.get(User, member.user_id)
+                        email = getattr(user, "email", None) if user else None
+                    recipients.append(
+                        {"email": email, "webhook_url": member.webhook_url, "role": member.role}
+                    )
+            return recipients
+        except Exception as exc:
+            _LOG.warning("Failed to load notification recipients for experiment %s: %s", experiment_id, exc)
+            return []
+
+    # -- transports --------------------------------------------------
+
+    def _smtp_send(self, to_addr: str, subject: str, body: str, from_addr: str) -> None:
+        import smtplib
+
+        message = EmailMessage()
+        message["Subject"] = subject
+        message["From"] = from_addr or ""
+        message["To"] = to_addr
+        message.set_content(body)
+        with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=10) as smtp:
+            if self.use_tls:
+                smtp.starttls()
+            if self.smtp_user:
+                smtp.login(self.smtp_user, self.smtp_password or "")
+            smtp.send_message(message)
+
+    async def _httpx_post(self, url: str, payload: dict) -> None:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=10, verify=False) as client:
+            await client.post(url, json=payload)
+
+    # -- main entry point --------------------------------------------
+
+    async def notify(self, experiment_id: int, category: str, subject: str, message: str) -> bool:
+        """Send to members respecting category rate limits. Returns True if sent."""
+        if category not in (CRITICAL, WARNING, INFO):
+            raise ValueError(f"Unknown notification category: {category}")
+        now = self._monotonic()
+        if category != CRITICAL:
+            key = (int(experiment_id), category)
+            last = self._last_sent.get(key)
+            if last is not None and now - last < self.rate_limit_seconds:
+                _LOG.debug("Notification coalesced (%s, exp %s)", category, experiment_id)
+                return False
+            self._last_sent[key] = now
+
+        recipients = self._recipients(experiment_id)
+        sent = False
+        for recipient in recipients:
+            email = recipient.get("email")
+            if email and self.smtp_host:
+                try:
+                    result = self._send_email_fn(email, subject, message, self.smtp_from or "")
+                    if inspect.isawaitable(result):
+                        await result
+                    sent = True
+                except Exception as exc:
+                    _LOG.warning("Failed to send notification email to %s: %s", email, exc)
+            webhook = recipient.get("webhook_url")
+            if webhook:
+                try:
+                    result = self._post_webhook_fn(webhook, {"text": f"{subject}\n{message}", "subject": subject, "message": message, "category": category})
+                    if inspect.isawaitable(result):
+                        await result
+                    sent = True
+                except Exception as exc:
+                    _LOG.warning("Failed to send notification webhook: %s", exc)
+        return sent
+
+    async def notify_event(self, experiment_id: int, event_type: str, subject: str, message: str, payload: Optional[dict] = None) -> bool:
+        category = classify_event(event_type, payload)
+        if category is None:
+            return False
+        return await self.notify(experiment_id, category, subject, message)

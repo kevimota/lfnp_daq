@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import secrets
@@ -51,6 +52,55 @@ async def websocket_endpoint(websocket: WebSocket, run_id: int):
             await websocket.receive_text()
     except WebSocketDisconnect:
         ctx.broadcaster.remove_client(websocket)
+
+
+@app.on_event("startup")
+async def _start_scheduler():
+    if os.getenv("DISABLE_SCHEDULER"):
+        return
+    from .experiment.scheduler import get_scheduler
+
+    app.state.scheduler_task = asyncio.create_task(get_scheduler().run_forever())
+
+
+@app.websocket("/ws/experiments/{experiment_id}")
+async def experiment_websocket_endpoint(websocket: WebSocket, experiment_id: int):
+    if not _key_matches(websocket.headers.get("x-daq-key", "")):
+        await websocket.close(code=4401)
+        return
+    from .experiment.orchestrator import get_orchestrator
+
+    orch = get_orchestrator()
+    contexts = [ctx for ctx in orch.contexts() if ctx.experiment_id == experiment_id]
+    if not contexts:
+        await websocket.close(code=4404)
+        return
+    await websocket.accept()
+    for ctx in contexts:
+        ctx.broadcaster.add_client(websocket)
+    try:
+        await websocket.send_json(
+            {
+                "type": "experiment_state",
+                "experiment_id": experiment_id,
+                "workflows": [
+                    {
+                        "workflow_run_id": ctx.workflow_run_id,
+                        "state": ctx.experiment_fsm.state.value,
+                        "task_state": ctx.task_fsm.state.value,
+                        "current_task_type": ctx.current_task_type,
+                    }
+                    for ctx in contexts
+                ],
+            }
+        )
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        for ctx in contexts:
+            ctx.broadcaster.remove_client(websocket)
 
 
 @app.get("/health")

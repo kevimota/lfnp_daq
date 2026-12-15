@@ -38,6 +38,10 @@ class StableRunParams(BaseModel):
         default="active", pattern="^(off|dry_run|active)$"
     )
     on_exit: str = Field(default="standby", pattern="^(standby|keep|off)$")
+    preemptible: bool = Field(
+        default=False,
+        description="Allow a scheduled calibration break to pause and resume this run",
+    )
 
 
 class StableRunTask(Task):
@@ -123,6 +127,9 @@ class StableRunTask(Task):
                 disk_critical_min_free_bytes=context.hardware_handles.get(
                     "disk_critical_min_free_bytes", 1 << 30
                 ),
+                workflow_run_id=context.workflow_run_id,
+                persist_db=bool(context.hardware_handles.get("persist_db")),
+                notifier=context.hardware_handles.get("notifier"),
             )
             context.hardware_handles["scanner"] = scanner
 

@@ -454,6 +454,9 @@ class ExperimentScanner:
         now_fn: Any = None,
         monotonic_fn: Any = None,
         broadcaster: Any = None,
+        workflow_run_id: Optional[int] = None,
+        persist_db: bool = False,
+        notifier: Any = None,
     ):
         if trigger_mode not in ("external", "software"):
             raise ValueError("trigger_mode must be 'external' or 'software'")
@@ -484,6 +487,9 @@ class ExperimentScanner:
         self._monotonic_fn = monotonic_fn
         self.env_controller: Any = None
         self.broadcaster = broadcaster
+        self.workflow_run_id = workflow_run_id
+        self.persist_db = persist_db
+        self.notifier = notifier
         self._saved_setpoints: dict[tuple[int, int, int], float] = {}
         self.writer: Optional[ScanWriter] = None
         self._next_hv_poll = 0.0
@@ -540,6 +546,12 @@ class ExperimentScanner:
                 "write_failed",
             ) else "info"
             await self._emit("hv_adjustment", level=level, **payload)
+        if getattr(self, "persist_db", False):
+            from . import db_log
+
+            db_log.log_hv_adjustments(
+                rows, workflow_run_id=self.workflow_run_id, task_run_id=self.scan_id
+            )
         self._update_correction_manifest()
 
     async def _maybe_run_env_correction(self) -> None:

@@ -17,7 +17,7 @@ import numpy as np
 import uproot
 from pydantic import BaseModel, Field
 
-from ..calibration import emit_calibration_proposed, write_artifact
+from ..calibration import emit_calibration_proposed, persist_and_notify_artifact, write_artifact
 from ..scanner import _records_to_columns, _record_schema, _string_list
 from ..tasks import Task, TaskContext
 from .hardware_init import init_digitizers, init_vme_modules
@@ -159,6 +159,10 @@ class PedestalCalibrationTask(Task):
             source_data_path=root_path,
         )
         await emit_calibration_proposed(context.broadcaster, artifact_path, artifact)
+        artifact = await persist_and_notify_artifact(
+            context.hardware_handles, artifact_path, artifact,
+            experiment_id=context.hardware_handles.get("experiment_id"),
+        )
         context.task_fsm.finish()
         return {
             "success": True,

@@ -11,7 +11,7 @@ from sqlmodel import SQLModel
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.config import config as app_config  # noqa: E402
-from app.models import auth, daq, detector, hardware, sensor, settings  # noqa: E402,F401
+from app.models import auth, daq, detector, hardware, sensor, settings, experiment  # noqa: E402,F401
 
 config = context.config
 config.set_main_option("sqlalchemy.url", app_config.DATABASE_URL)

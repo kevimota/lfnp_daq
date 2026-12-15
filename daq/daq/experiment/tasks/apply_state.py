@@ -359,6 +359,23 @@ class ApplyDetectorStateTask(Task):
                     await result
             except Exception as exc:
                 _LOG.warning("Failed to broadcast hv_adjustment event: %s", exc)
+        if context.hardware_handles.get("persist_db"):
+            from .. import db_log
+
+            db_log.log_hv_adjustments(rows, workflow_run_id=context.workflow_run_id, task_run_id=context.task_run_id)
+        notifier = context.hardware_handles.get("notifier")
+        experiment_id = context.hardware_handles.get("experiment_id")
+        if notifier is not None and experiment_id is not None and any(
+            r.get("status") in ("stale_sensor_hold", "formula_error", "write_failed") for r in rows
+        ):
+            try:
+                from ..notifications import WARNING
+
+                result = notifier.notify(int(experiment_id), WARNING, "HV adjustment warning", "Environmental HV correction reported a warning status during apply_detector_state.")
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as exc:
+                _LOG.warning("Failed to notify HV adjustment warning: %s", exc)
 
     async def _wait_for_all_ramps(
         self,

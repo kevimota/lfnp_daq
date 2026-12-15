@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from starlette.middleware.cors import CORSMiddleware
 from .core.config import config
 from .core.db import *
-from .routes import login, users, daq, hardware, system, sensor, settings, detectors
+from .routes import login, users, daq, hardware, system, sensor, settings, detectors, experiments
 from .models.daq import DAQRuns
 from sqlmodel import Session, select
 from datetime import datetime, UTC
@@ -47,6 +47,7 @@ app.include_router(detectors.router)
 app.include_router(system.router)
 app.include_router(sensor.router)
 app.include_router(settings.router)
+app.include_router(experiments.router)
 
 with Session(engine) as session:
     init_db(session)

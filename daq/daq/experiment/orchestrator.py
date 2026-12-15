@@ -5,13 +5,16 @@ in sequence, handling pauses/stops, and coordinating with the resource arbiter.
 """
 
 import asyncio
+import inspect
 import logging
 import os
 from datetime import datetime, UTC
 from typing import Optional, Any
 
+from . import db_log
 from .fsm import ExperimentFSM, ExperimentState, TaskFSM, TaskState
 from .arbiter import ResourceArbiter, get_arbiter
+from .notifications import CRITICAL, INFO, WARNING, NotificationService
 from .tasks import Task, TaskContext, get_task_registry
 
 _LOG = logging.getLogger("daq.experiment.orchestrator")
@@ -29,14 +32,26 @@ class WorkflowContext:
         data_path: str,
         experiment: Any = None,
         hardware_handles: Optional[dict[str, Any]] = None,
+        workflow_id: Optional[int] = None,
+        persist: bool = False,
+        trigger_source: str = "manual",
+        notifier: Any = None,
     ):
         self.experiment_id = experiment_id
         self.workflow_run_id = workflow_run_id
         self.definition_version_id = definition_version_id
+        self.workflow_id = workflow_id
+        self.persist = persist
+        self.trigger_source = trigger_source
+        self.notifier = notifier if notifier is not None else NotificationService()
         self.tasks = tasks
         self.data_path = data_path
         self.experiment = experiment
         self.hardware_handles = dict(hardware_handles or {})
+        self.hardware_handles.setdefault("notifier", self.notifier)
+        self.hardware_handles.setdefault("persist_db", persist)
+        self.hardware_handles.setdefault("experiment_id", experiment_id)
+        self.hardware_handles.setdefault("workflow_id", workflow_id)
 
         self.experiment_fsm = ExperimentFSM()
         self.task_fsm = TaskFSM()
@@ -44,6 +59,9 @@ class WorkflowContext:
 
         self.current_task_index = 0
         self.current_task: Optional[Task] = None
+        self.current_task_type: str = ""
+        self.current_task_run_id: Optional[int] = None
+        self.current_resource_keys: set = set()
         self.task_task: Optional[asyncio.Task] = None
 
         self.started_at: Optional[datetime] = None
@@ -59,10 +77,11 @@ class WorkflowContext:
 class WorkflowOrchestrator:
     """Orchestrates workflow execution with resource arbitration."""
 
-    def __init__(self, data_path: str = "/data/daq/experiments"):
+    def __init__(self, data_path: str = "/data/daq/experiments", notifier: Any = None):
         self.data_path = data_path
         self._workflows: dict[int, WorkflowContext] = {}  # workflow_run_id -> context
         self._arbiter = get_arbiter()
+        self._notifier = notifier
 
     def start_workflow(
         self,
@@ -72,6 +91,10 @@ class WorkflowOrchestrator:
         tasks: list[dict],
         experiment: Any = None,
         hardware_handles: Optional[dict[str, Any]] = None,
+        workflow_id: Optional[int] = None,
+        persist: bool = False,
+        trigger_source: str = "manual",
+        notifier: Any = None,
     ) -> WorkflowContext:
         """Start a new workflow run."""
         if workflow_run_id in self._workflows:
@@ -99,7 +122,20 @@ class WorkflowOrchestrator:
             data_path=workflow_dir,
             experiment=experiment,
             hardware_handles=hardware_handles,
+            workflow_id=workflow_id,
+            persist=persist,
+            trigger_source=trigger_source,
+            notifier=notifier if notifier is not None else self._notifier,
         )
+        if persist:
+            db_log.workflow_run_started(
+                workflow_run_id,
+                experiment_id=experiment_id,
+                workflow_id=workflow_id,
+                definition_version_id=definition_version_id,
+                data_path=workflow_dir,
+                trigger_source=trigger_source,
+            )
 
         # Start the experiment FSM
         if not ctx.experiment_fsm.start(workflow_run_id):
@@ -178,6 +214,127 @@ class WorkflowOrchestrator:
         """List active workflow run IDs."""
         return list(self._workflows.keys())
 
+    def contexts(self) -> list[WorkflowContext]:
+        """Snapshot of active workflow contexts."""
+        return list(self._workflows.values())
+
+    async def _notify(self, ctx: WorkflowContext, category: str, subject: str, message: str) -> None:
+        notifier = getattr(ctx, "notifier", None)
+        if notifier is None:
+            return
+        try:
+            result = notifier.notify(ctx.experiment_id, category, subject, message)
+            if inspect.isawaitable(result):
+                await result
+        except Exception as exc:
+            _LOG.warning("Notification failed for workflow %s: %s", ctx.workflow_run_id, exc)
+
+    async def preempt_and_run(
+        self,
+        holder_workflow_run_id: int,
+        *,
+        experiment_id: int,
+        workflow_run_id: int,
+        definition_version_id: int,
+        tasks: list[dict],
+        experiment: Any = None,
+        hardware_handles: Optional[dict[str, Any]] = None,
+        workflow_id: Optional[int] = None,
+        persist: bool = False,
+        trigger_source: str = "schedule",
+        pause_timeout_seconds: float = 60.0,
+        reacquire_timeout_seconds: float = 60.0,
+    ) -> dict:
+        """Calibration break: pause a stable_run, run calibration, resume it.
+
+        The holder must be an active workflow whose current task is a
+        ``stable_run``. Its arbiter locks are released while paused and
+        re-acquired before resume. If resume cannot be completed the holder
+        is failed to NEEDS_OPERATOR with a CRITICAL notification — it is
+        never left paused silently.
+        """
+        holder = self._workflows.get(holder_workflow_run_id)
+        if holder is None:
+            raise ValueError(f"Holder workflow {holder_workflow_run_id} is not active")
+        if holder.current_task_type != "stable_run":
+            raise ValueError(f"Holder workflow {holder_workflow_run_id} is not running stable_run")
+        keys = set(holder.current_resource_keys)
+        holder_task_id = holder.current_task_run_id
+        scanner = (
+            holder.task_context.hardware_handles.get("scanner")
+            if holder.task_context
+            else None
+        )
+
+        _LOG.info("Calibration break: pausing stable_run workflow %s for workflow %s", holder_workflow_run_id, workflow_run_id)
+        await self._notify(holder, WARNING, "Calibration break started", f"Stable run {holder_workflow_run_id} paused for scheduled calibration (workflow {workflow_run_id}).")
+        if not self.pause_workflow(holder_workflow_run_id):
+            raise RuntimeError(f"Could not pause stable_run workflow {holder_workflow_run_id}")
+
+        deadline = asyncio.get_event_loop().time() + pause_timeout_seconds
+        while asyncio.get_event_loop().time() < deadline:
+            writer = getattr(scanner, "writer", None) if scanner is not None else None
+            if holder.task_fsm.state == TaskState.PAUSED_HOLD and writer is None:
+                break
+            await asyncio.sleep(0.05)
+        else:
+            raise TimeoutError(f"stable_run {holder_workflow_run_id} did not pause in time")
+
+        if keys and holder_task_id is not None:
+            self._arbiter.release(keys, holder_workflow_run_id, holder_task_id)
+
+        calibration_success = False
+        try:
+            calib_ctx = self.start_workflow(
+                experiment_id=experiment_id,
+                workflow_run_id=workflow_run_id,
+                definition_version_id=definition_version_id,
+                tasks=tasks,
+                experiment=experiment,
+                hardware_handles=hardware_handles,
+                workflow_id=workflow_id,
+                persist=persist,
+                trigger_source=trigger_source,
+            )
+            if calib_ctx.task_task is not None:
+                await calib_ctx.task_task
+            calibration_success = calib_ctx.error is None
+        except Exception as exc:
+            _LOG.error("Calibration break workflow %s failed to run: %s", workflow_run_id, exc, exc_info=True)
+            calibration_success = False
+
+        resumed = False
+        if keys and holder_task_id is not None:
+            deadline = asyncio.get_event_loop().time() + reacquire_timeout_seconds
+            while asyncio.get_event_loop().time() < deadline:
+                success, _conflicts = self._arbiter.acquire(keys, holder_workflow_run_id, holder_task_id)
+                if success:
+                    break
+                await asyncio.sleep(0.1)
+            else:
+                success = False
+            if success:
+                resumed = self.resume_workflow(holder_workflow_run_id)
+        else:
+            resumed = self.resume_workflow(holder_workflow_run_id)
+
+        if not resumed:
+            holder.error = f"Calibration break: failed to resume after workflow {workflow_run_id}"
+            holder.experiment_fsm.fail(holder.error)
+            holder.experiment_fsm.needs_operator()
+            if holder.persist:
+                db_log.workflow_run_finished(holder_workflow_run_id, "needs_operator", error=holder.error)
+            await self._notify(holder, CRITICAL, "Stable run needs operator", holder.error)
+        else:
+            await self._notify(holder, INFO, "Calibration break finished", f"Stable run {holder_workflow_run_id} resumed after calibration workflow {workflow_run_id}.")
+        return {
+            "preempted": True,
+            "holder_workflow_run_id": holder_workflow_run_id,
+            "calibration_workflow_run_id": workflow_run_id,
+            "calibration_success": calibration_success,
+            "resumed": resumed,
+        }
+
     async def _run_workflow(self, ctx: WorkflowContext) -> None:
         """Execute workflow tasks in sequence."""
         try:
@@ -194,7 +351,15 @@ class WorkflowOrchestrator:
                 task = task_cls(task_run_id=task_id, params=task_params)
 
                 ctx.current_task = task
+                ctx.current_task_type = task_type
+                ctx.current_task_run_id = task_id
                 ctx.task_fsm.reset()
+                if ctx.persist:
+                    db_log.task_run_started(
+                        task_id, ctx.workflow_run_id,
+                        task_index=ctx.current_task_index, task_type=task_type,
+                        params_json=task_params if isinstance(task_params, dict) else {},
+                    )
 
                 _LOG.info(
                     "Workflow %d: starting task %d/%d (%s)",
@@ -221,6 +386,7 @@ class WorkflowOrchestrator:
 
                 # Acquire resources
                 resource_keys = task.resource_keys()
+                ctx.current_resource_keys = set(resource_keys)
                 success, conflicts = self._arbiter.acquire(
                     resource_keys,
                     workflow_run_id=ctx.workflow_run_id,
@@ -232,6 +398,8 @@ class WorkflowOrchestrator:
                     _LOG.error("Workflow %d task %d: %s", ctx.workflow_run_id, ctx.current_task_index, error)
                     ctx.experiment_fsm.fail(error)
                     ctx.error = error
+                    if ctx.persist:
+                        db_log.task_run_finished(task_id, "failed", error=error)
                     break
 
                 try:
@@ -246,14 +414,23 @@ class WorkflowOrchestrator:
                         if result.get("stopped"):
                             _LOG.info("Workflow %d task %d stopped by user", ctx.workflow_run_id, ctx.current_task_index)
                             ctx.experiment_fsm.stopped()
+                            task_status = "stopped"
                         elif ctx.task_fsm.state == TaskState.TRIPPED:
                             _LOG.error("Workflow %d task %d tripped: %s", ctx.workflow_run_id, ctx.current_task_index, error)
                             ctx.experiment_fsm.trip(error)
+                            task_status = "tripped"
+                            await self._notify(ctx, CRITICAL, "HV trip during experiment run", f"Workflow {ctx.workflow_run_id} task {task_type} tripped: {error}")
                         else:
                             _LOG.error("Workflow %d task %d failed: %s", ctx.workflow_run_id, ctx.current_task_index, error)
                             ctx.experiment_fsm.fail(error)
+                            task_status = "failed"
+                            await self._notify(ctx, WARNING, "Experiment task failed", f"Workflow {ctx.workflow_run_id} task {task_type} failed: {error}")
                         ctx.error = error
+                        if ctx.persist:
+                            db_log.task_run_finished(task_id, task_status, data_path=result.get("data_path"), error=error)
                         break
+                    if ctx.persist:
+                        db_log.task_run_finished(task_id, "finished", data_path=result.get("data_path"))
 
                     # Advance to next task
                     ctx.current_task_index += 1
@@ -264,6 +441,9 @@ class WorkflowOrchestrator:
                     self._arbiter.release(resource_keys, ctx.workflow_run_id, task_id)
                     ctx.experiment_fsm.fail(str(e))
                     ctx.error = str(e)
+                    if ctx.persist:
+                        db_log.task_run_finished(task_id, "failed", error=str(e))
+                    await self._notify(ctx, WARNING, "Experiment task failed", f"Workflow {ctx.workflow_run_id} task {task_type} failed: {e}")
                     break
 
             # Workflow completed
@@ -272,6 +452,7 @@ class WorkflowOrchestrator:
                     ctx.experiment_fsm.stop()
                     ctx.experiment_fsm.complete()
                     _LOG.info("Workflow %d completed successfully", ctx.workflow_run_id)
+                    await self._notify(ctx, INFO, "Experiment run finished", f"Workflow {ctx.workflow_run_id} completed successfully.")
             elif ctx._stop_requested:
                 if ctx.experiment_fsm.state == ExperimentState.STOPPING:
                     ctx.experiment_fsm.stopped()
@@ -284,6 +465,15 @@ class WorkflowOrchestrator:
 
         finally:
             ctx.stopped_at = datetime.now(UTC)
+            if ctx.persist and ctx.experiment_fsm.state != ExperimentState.NEEDS_OPERATOR:
+                final_status = {
+                    ExperimentState.COMPLETED: "completed",
+                    ExperimentState.STOPPED: "stopped",
+                    ExperimentState.TRIPPED: "tripped",
+                    ExperimentState.FAILED: "failed",
+                    ExperimentState.NEEDS_OPERATOR: "needs_operator",
+                }.get(ctx.experiment_fsm.state, "failed" if ctx.error else "completed")
+                db_log.workflow_run_finished(ctx.workflow_run_id, final_status, error=ctx.error or "")
             # Release all resources
             self._arbiter.release_all(ctx.workflow_run_id)
             # Remove from active workflows

@@ -297,6 +297,9 @@ class StableRunScanner(ExperimentScanner):
         monotonic_fn: Any = None,
         ramp_tolerance_v: float = 1.0,
         ramp_timeout_seconds: float = 300.0,
+        workflow_run_id: Optional[int] = None,
+        persist_db: bool = False,
+        notifier: Any = None,
     ):
         super().__init__(
             experiment=experiment,
@@ -319,6 +322,9 @@ class StableRunScanner(ExperimentScanner):
             now_fn=now_fn,
             monotonic_fn=monotonic_fn,
             broadcaster=broadcaster,
+            workflow_run_id=workflow_run_id,
+            persist_db=persist_db,
+            notifier=notifier,
         )
         self.run_id = int(self.scan_id)
         self.duration_s = duration_s
@@ -797,6 +803,10 @@ class StableRunScanner(ExperimentScanner):
 
             if self.task_fsm.state == TaskState.PAUSED_HOLD:
                 self.task_fsm.resume()
+        # Restore the pre-pause HV operating point (a calibration break may
+        # have moved HV, e.g. hv_optimization exiting to standby).
+        if self._saved_setpoints:
+            await self._restore_hv_setpoints()
         self.manifest.set_status("running")
         self.manifest.write()
 

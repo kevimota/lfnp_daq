@@ -17,7 +17,7 @@ import numpy as np
 import uproot
 from pydantic import BaseModel, Field
 
-from ..calibration import emit_calibration_proposed, find_iv_knee, write_artifact
+from ..calibration import emit_calibration_proposed, find_iv_knee, persist_and_notify_artifact, write_artifact
 from ..env_correction import EnvCorrectionController, make_correction_channel
 from ..safety import StuckRampDetector
 from ..scanner import HVTripError, _records_to_columns, _record_schema, _string_list
@@ -143,6 +143,11 @@ class HVOptimizationTask(Task):
             source_data_path=root_path,
         )
         await emit_calibration_proposed(context.broadcaster, artifact_path, artifact)
+        artifact = await persist_and_notify_artifact(
+            context.hardware_handles, artifact_path, artifact,
+            experiment_id=context.hardware_handles.get("experiment_id"),
+            detector_id=detector_id,
+        )
         self._exit_hv(ps_interfaces, channels, params.on_exit)
         context.task_fsm.finish()
         return {
@@ -491,3 +496,20 @@ class HVOptimizationTask(Task):
                     await result
             except Exception as exc:
                 _LOG.warning("Failed to broadcast hv_adjustment event: %s", exc)
+        if context.hardware_handles.get("persist_db"):
+            from .. import db_log
+
+            db_log.log_hv_adjustments(rows, workflow_run_id=context.workflow_run_id, task_run_id=context.task_run_id)
+        notifier = context.hardware_handles.get("notifier")
+        experiment_id = context.hardware_handles.get("experiment_id")
+        if notifier is not None and experiment_id is not None and any(
+            r.get("status") in ("stale_sensor_hold", "formula_error", "write_failed") for r in rows
+        ):
+            try:
+                from ..notifications import WARNING
+
+                result = notifier.notify(int(experiment_id), WARNING, "HV adjustment warning", "Environmental HV correction reported a warning status during hv_optimization.")
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as exc:
+                _LOG.warning("Failed to notify HV adjustment warning: %s", exc)

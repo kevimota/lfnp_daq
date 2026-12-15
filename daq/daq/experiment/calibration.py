@@ -87,6 +87,37 @@ def write_artifact(
     return path, artifact
 
 
+async def persist_and_notify_artifact(handles: dict, artifact_path: Path, artifact: dict, *, experiment_id: Any = None, detector_id: Any = None) -> dict:
+    """Persist a proposed artifact to the DB (when enabled) and notify members."""
+    handles = handles or {}
+    if handles.get("persist_db"):
+        from . import db_log
+
+        db_id = db_log.insert_calibration_artifact(
+            artifact,
+            experiment_id=experiment_id or handles.get("experiment_id"),
+            detector_id=detector_id,
+        )
+        if db_id is not None:
+            artifact = update_artifact_file(artifact_path, {"calibration_artifact_id": db_id})
+    notifier = handles.get("notifier")
+    experiment_id = experiment_id or handles.get("experiment_id")
+    if notifier is not None and experiment_id is not None:
+        try:
+            from .notifications import INFO
+
+            result = notifier.notify(
+                int(experiment_id), INFO,
+                "Calibration proposal ready",
+                f"A {artifact.get('kind', '')} calibration proposal is ready for review (artifact {artifact_path}).",
+            )
+            if inspect.isawaitable(result):
+                await result
+        except Exception as exc:
+            _LOG.warning("Failed to send calibration notification: %s", exc)
+    return artifact
+
+
 async def emit_calibration_proposed(broadcaster: Any, artifact_path: Path, artifact: dict) -> None:
     if broadcaster is None:
         return
@@ -234,10 +265,36 @@ def review_artifact(
         _save_artifact(path, artifact)
         return artifact
 
+    review_proposed_changes(
+        artifact.get("proposed_changes") or [],
+        ps_interfaces=ps_interfaces,
+        session_factory=session_factory,
+    )
+    artifact["status"] = "applied"
+    artifact["reviewed_by_user_id"] = reviewed_by_user_id
+    artifact["reviewed_at"] = _now_iso()
+    _save_artifact(path, artifact)
+    return artifact
+
+
+def update_artifact_file(path: Path | str, updates: dict) -> dict:
+    """Merge ``updates`` into a local artifact JSON file and return it."""
+    artifact = load_artifact(path)
+    artifact.update(updates)
+    _save_artifact(Path(path), artifact)
+    return artifact
+
+
+def review_proposed_changes(
+    changes: list[dict],
+    *,
+    ps_interfaces: Optional[dict] = None,
+    session_factory: Any = None,
+) -> None:
+    """Validate proposed changes against live SVMax and commit them atomically."""
     from ..core.db import DetectorChannel, get_session
 
     factory = session_factory or get_session
-    changes = artifact.get("proposed_changes") or []
     with factory() as session:
         rows = []
         interfaces = dict(ps_interfaces or {})
@@ -277,8 +334,3 @@ def review_artifact(
         except Exception:
             session.rollback()
             raise
-    artifact["status"] = "applied"
-    artifact["reviewed_by_user_id"] = reviewed_by_user_id
-    artifact["reviewed_at"] = _now_iso()
-    _save_artifact(path, artifact)
-    return artifact

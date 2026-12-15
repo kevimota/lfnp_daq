@@ -106,9 +106,11 @@ from .files import router as files_router  # noqa: E402
 from .digitizers import router as digitizers_router  # noqa: E402
 from .vme import router as vme_router  # noqa: E402
 from .detectors import router as detectors_router  # noqa: E402
+from .experiments import router as experiments_router  # noqa: E402
 
 router.include_router(runs_router)
 router.include_router(files_router)
 router.include_router(digitizers_router)
 router.include_router(vme_router)
 router.include_router(detectors_router)
+router.include_router(experiments_router)
