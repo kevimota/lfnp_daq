@@ -51,6 +51,44 @@ class CaenDigitizer(SQLModel, table=True):
     comment: str = Field(default="")
 
 
+class Detector(SQLModel, table=True):
+    __tablename__ = "detector"
+    __table_args__ = {"extend_existing": True}
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(index=True)
+    description: str = Field(default="")
+    notes: str = Field(default="")
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        sa_type=DateTime(timezone=True),
+    )
+    updated_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        sa_type=DateTime(timezone=True),
+    )
+
+
+class DetectorChannel(SQLModel, table=True):
+    __tablename__ = "detector_channel"
+    __table_args__ = {"extend_existing": True}
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    detector_id: int = Field(index=True)
+    power_supply_id: int
+    slot: int
+    channel: int
+    kind: str = Field(default="hv")
+    label: str = Field(default="")
+    standby_value: float
+    working_value: float
+    unit: str = Field(default="V")
+    iset_value: Optional[float] = None
+    rup_value: Optional[float] = None
+    rdwn_value: Optional[float] = None
+    is_orphaned: bool = Field(default=False)
+
+
 class DAQConfigurationDB(SQLModel, table=True):
     __tablename__ = "daq_configuration"
     __table_args__ = {"extend_existing": True}

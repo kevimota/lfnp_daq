@@ -99,12 +99,12 @@ class HaltTask(Task):
         timeout: float,
     ) -> None:
         """Ramp all specified detectors to standby."""
-        from ..core.db import get_session
+        from ...core.db import get_session
         from sqlmodel import select
-        from ..models.detector import Detector, DetectorChannel
-        from ..core.db import CaenPS
+        from ...core.db import Detector, DetectorChannel
+        from ...core.db import CaenPS
         from caen_libs._caenhvwrappertypes import SystemType, LinkType
-        from ..hardware.power import CaenPSInterface
+        from ...hardware.power import CaenPSInterface
 
         for detector_name in detector_names:
             _LOG.info("Ramping detector '%s' to standby", detector_name)

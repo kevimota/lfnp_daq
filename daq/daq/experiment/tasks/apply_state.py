@@ -77,9 +77,9 @@ class ApplyDetectorStateTask(Task):
                 detector_refs[det_name] = detector_ref
 
             # Get HV channels for all detectors from backend database
-            from ..core.db import get_session
+            from ...core.db import get_session
             from sqlmodel import select
-            from ..models.detector import Detector, DetectorChannel
+            from ...core.db import Detector, DetectorChannel
 
             all_channels = []  # List of (detector_name, channel, detector_ref)
             
@@ -103,9 +103,9 @@ class ApplyDetectorStateTask(Task):
                         all_channels.append((det_name, ch, detector_ref))
 
             # Get power supply interfaces
-            from ..core.db import CaenPS
+            from ...core.db import CaenPS
             from caen_libs._caenhvwrappertypes import SystemType, LinkType
-            from ..hardware.power import CaenPSInterface
+            from ...hardware.power import CaenPSInterface
 
             # Collect all power supply IDs
             ps_ids = {ch.power_supply_id for _, ch, _ in all_channels}

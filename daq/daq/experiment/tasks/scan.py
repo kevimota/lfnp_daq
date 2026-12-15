@@ -16,12 +16,12 @@ from ..tasks import Task, TaskContext
 from ..fsm import TaskState
 
 # Import existing scan infrastructure
-from ..scans import CurrentScanner, DigitizerScan, SCAN_TYPES
-from ..core.fsm import DAQFSM
-from ..core.data_writer import DataWriter
-from ..core.websocket import DataBroadcaster
-from ..hardware.power import CaenPSInterface
-from ..hardware.digitizer_reader import DigitizerScanner
+from ...scans import CurrentScanner, DigitizerScan, SCAN_TYPES
+from ...core.fsm import DAQFSM
+from ...core.data_writer import DataWriter
+from ...core.websocket import DataBroadcaster
+from ...hardware.power import CaenPSInterface
+from ...hardware.digitizer_reader import DigitizerScanner
 
 _LOG = logging.getLogger("daq.experiment.scan")
 
@@ -92,7 +92,7 @@ class ScanTask(Task):
         power_interface = None
         if params.power_supply_id:
             # Get power supply from DB and create interface
-            from ..core.db import get_session, CaenPS
+            from ...core.db import get_session, CaenPS
             from caen_libs._caenhvwrappertypes import SystemType, LinkType
 
             with get_session() as session:
@@ -111,7 +111,7 @@ class ScanTask(Task):
         # Get digitizer scanner
         digitizer_scanner = None
         if params.digitizer_id:
-            from ..core.db import get_session, CaenDigitizer
+            from ...core.db import get_session, CaenDigitizer
 
             with get_session() as session:
                 dig_row = session.get(CaenDigitizer, params.digitizer_id)
@@ -195,4 +195,4 @@ class ScanTask(Task):
 # Import FSM and TaskContext for type hints
 from ..fsm import TaskFSM
 from ..arbiter import ResourceArbiter
-from ..core.websocket import DataBroadcaster
+from ...core.websocket import DataBroadcaster

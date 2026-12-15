@@ -11,4 +11,7 @@ dependencies = [
     "psycopg[binary]>=3.3.4",
     "caen-libs>=3.3.0",
     "uproot>=5.0.0",
+    "awkward>=2.0.0",
+    "pytest>=7.0.0",
+    "pytest-asyncio>=0.21.0",
 ]

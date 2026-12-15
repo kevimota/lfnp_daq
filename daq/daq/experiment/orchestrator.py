@@ -27,12 +27,16 @@ class WorkflowContext:
         definition_version_id: int,
         tasks: list[dict],  # List of task specs: {type: str, params: dict}
         data_path: str,
+        experiment: Any = None,
+        hardware_handles: Optional[dict[str, Any]] = None,
     ):
         self.experiment_id = experiment_id
         self.workflow_run_id = workflow_run_id
         self.definition_version_id = definition_version_id
         self.tasks = tasks
         self.data_path = data_path
+        self.experiment = experiment
+        self.hardware_handles = dict(hardware_handles or {})
 
         self.experiment_fsm = ExperimentFSM()
         self.task_fsm = TaskFSM()
@@ -66,10 +70,17 @@ class WorkflowOrchestrator:
         workflow_run_id: int,
         definition_version_id: int,
         tasks: list[dict],
+        experiment: Any = None,
+        hardware_handles: Optional[dict[str, Any]] = None,
     ) -> WorkflowContext:
         """Start a new workflow run."""
         if workflow_run_id in self._workflows:
             raise ValueError(f"Workflow run {workflow_run_id} already active")
+
+        if isinstance(experiment, dict):
+            from .dsl import Experiment
+
+            experiment = Experiment.from_dict(experiment)
 
         # Create workflow data directory
         workflow_dir = os.path.join(
@@ -86,6 +97,8 @@ class WorkflowOrchestrator:
             definition_version_id=definition_version_id,
             tasks=tasks,
             data_path=workflow_dir,
+            experiment=experiment,
+            hardware_handles=hardware_handles,
         )
 
         # Start the experiment FSM
@@ -177,6 +190,9 @@ class WorkflowOrchestrator:
                 )
 
                 # Create task context
+                handles = dict(ctx.hardware_handles)
+                if ctx.experiment is not None:
+                    handles["experiment"] = ctx.experiment
                 task_ctx = TaskContext(
                     task_fsm=ctx.task_fsm,
                     resource_arbiter=self._arbiter,
@@ -184,6 +200,7 @@ class WorkflowOrchestrator:
                     task_run_id=task_id,
                     data_path=ctx.data_path,
                     broadcaster=ctx.broadcaster,
+                    hardware_handles=handles,
                 )
                 ctx.task_context = task_ctx
 

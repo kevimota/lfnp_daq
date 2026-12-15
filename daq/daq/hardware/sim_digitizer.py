@@ -27,7 +27,9 @@ class SimDigitizer:
         self._events: list[int] = []
         self._timestamps: list[float] = []
         self._waveforms: list[list] = []
+        self._event_cursor = 0
         self._collected = 0
+        self.sw_triggers = 0
 
     async def open(self) -> None:
         """Simulate opening digitizer."""
@@ -46,7 +48,22 @@ class SimDigitizer:
         self._events = []
         self._timestamps = []
         self._waveforms = []
+        self._event_cursor = 0
         self._collected = 0
+
+    async def send_sw_trigger(self) -> None:
+        """Simulate a software trigger."""
+        self.sw_triggers += 1
+
+    async def read_event(self):
+        """Return the next acquired event's waveforms."""
+        if self._event_cursor >= len(self._waveforms):
+            await self.step()
+        if self._event_cursor >= len(self._waveforms):
+            return []
+        waveforms = self._waveforms[self._event_cursor]
+        self._event_cursor += 1
+        return waveforms
 
     async def end_point(self) -> None:
         """End current acquisition point."""

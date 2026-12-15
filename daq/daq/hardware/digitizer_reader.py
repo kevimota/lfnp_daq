@@ -141,11 +141,14 @@ class DigitizerScanner:
     ``digitizer_point_{i}.root`` is written via uproot.
     """
 
-    def __init__(self, digitizer_row):
+    def __init__(self, digitizer_row, *, write_root: bool = True):
         self.connection_type = digitizer_row.connection_type
         self.arg = digitizer_row.arg
         self.conet_node = digitizer_row.conet_node
         self.vme_base_address = digitizer_row.vme_base_address
+        #: Legacy scans write digitizer_point_<i>.root; unified scans embed
+        #: waveforms in their own scan file and disable that side effect.
+        self.write_root = write_root
 
         self.device: Optional[Device] = None
         self.info = None
@@ -202,6 +205,7 @@ class DigitizerScanner:
         self._charges: list[float] = []
         self._waveforms: list[list[np.ndarray]] = []
         self._tr0_waveforms: list = []
+        self._pending_waveforms: list[list[np.ndarray]] = []
         self._read_attempts = 0
 
     @property
@@ -640,6 +644,7 @@ class DigitizerScanner:
         self._charges = []
         self._waveforms = []
         self._tr0_waveforms = []
+        self._pending_waveforms = []
         self._trigger_sources = (
             []
         )  # per-event trigger attribution (always "mixed" in simultaneous)
@@ -717,14 +722,18 @@ class DigitizerScanner:
             self._physical_collected = self._collected
             self._random_collected = 0
 
-    def _do_step(self) -> dict:
+    def _do_step(self, auto_software_trigger: bool = True) -> dict:
         dev = self.device
         now = time.monotonic()
 
         read_now = True
         # In simultaneous mode, software triggers fire whenever "random" is active
         # (governed by trigger_frequency_hz). External and fast events arrive at any time.
-        if "random" in self._trigger_mode and self._sw_interval is not None:
+        if (
+            auto_software_trigger
+            and "random" in self._trigger_mode
+            and self._sw_interval is not None
+        ):
             if now - self._last_sw >= self._sw_interval:
                 due = int((now - self._last_sw) / self._sw_interval)
                 due = max(1, min(due, _MAX_TRIGGERS_PER_STEP))
@@ -893,9 +902,42 @@ class DigitizerScanner:
             "target": self._target,
         }
 
-    async def step(self) -> dict:
+    async def step(self, auto_software_trigger: bool = True) -> dict:
         """One readout iteration (runs on a worker thread)."""
-        return await self._run(self._do_step)
+        return await self._run(self._do_step, auto_software_trigger)
+
+    def _do_send_sw_trigger(self) -> None:
+        if self.device is None:
+            raise RuntimeError("Digitizer not open")
+        self._trace("send_sw_trigger")
+        self.device.send_sw_trigger()
+        self._sw_triggers_sent += 1
+
+    async def send_sw_trigger(self) -> None:
+        """Send one software trigger directly to the digitizer."""
+        await self._run(self._do_send_sw_trigger)
+
+    @property
+    def waveform_count(self) -> int:
+        return len(self._waveforms)
+
+    def waveforms_since(self, index: int) -> list[list[np.ndarray]]:
+        """Return acquisitions added since ``index``."""
+        return self._waveforms[index:]
+
+    async def read_event(self) -> list[np.ndarray]:
+        """Read one acquired event's waveforms for the unified scanner."""
+        if self._pending_waveforms:
+            return self._pending_waveforms.pop(0)
+        before = len(self._waveforms)
+        for _ in range(200):
+            await self.step(auto_software_trigger=False)
+            new = self._waveforms[before:]
+            if new:
+                self._pending_waveforms.extend(new[1:])
+                return new[0]
+            await asyncio.sleep(0.001)
+        return []
 
     def _do_end_point(self) -> dict:
         dev = self.device
@@ -905,9 +947,11 @@ class DigitizerScanner:
         except Error:
             pass
 
-        path = os.path.join(self._run_dir, f"digitizer_point_{self._point_index}.root")
+        path = ""
         self._update_counts()
-        self._write_root(path)
+        if self.write_root:
+            path = os.path.join(self._run_dir, f"digitizer_point_{self._point_index}.root")
+            self._write_root(path)
         _LOG.info(
             "run=%s point=%s: acquisition ended physical=%s/%s random=%s total=%s "
             "(skipped=%s, triggers sent=%s) -> %s",

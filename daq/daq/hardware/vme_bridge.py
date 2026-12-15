@@ -5,7 +5,7 @@ import logging
 from caen_libs.caenvme import Error
 
 from .digitizer_interface import LINK_SCAN_LIMIT
-from .vme import V1718Bridge
+from .vme.v1718 import V1718Bridge
 
 _LOG = logging.getLogger("daq.vme")
 

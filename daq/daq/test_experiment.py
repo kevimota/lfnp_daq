@@ -3,6 +3,7 @@
 import asyncio
 import tempfile
 import os
+import pytest
 
 from .experiment.fsm import ExperimentFSM, ExperimentState, TaskFSM, TaskState
 from .experiment.arbiter import ResourceArbiter
@@ -11,6 +12,7 @@ from .hardware.sim_power import SimCaenPS  # noqa: E402
 from .hardware.vme.sim import SimV965, SimV1x90, SimV1718Bridge  # noqa: E402
 
 
+@pytest.mark.asyncio
 async def test_experiment_fsm_basic():
     """Test basic ExperimentFSM transitions."""
     print("\n=== Test: ExperimentFSM basic transitions ===")
@@ -46,6 +48,7 @@ async def test_experiment_fsm_basic():
     print("  ✓ PASSED\n")
 
 
+@pytest.mark.asyncio
 async def test_experiment_fsm_trip():
     """Test ExperimentFSM trip handling."""
     print("\n=== Test: ExperimentFSM trip ===")
@@ -68,6 +71,7 @@ async def test_experiment_fsm_trip():
     print("  ✓ PASSED\n")
 
 
+@pytest.mark.asyncio
 async def test_task_fsm():
     """Test TaskFSM transitions."""
     print("\n=== Test: TaskFSM transitions ===")
@@ -113,6 +117,7 @@ async def test_task_fsm():
     print("  ✓ PASSED\n")
 
 
+@pytest.mark.asyncio
 async def test_resource_arbiter():
     """Test resource arbiter lock/unlock."""
     print("\n=== Test: Resource arbiter ===")
@@ -164,6 +169,7 @@ async def test_resource_arbiter():
     print("  ✓ PASSED\n")
 
 
+@pytest.mark.asyncio
 async def test_sim_caen_ps():
     """Test simulated CAEN HV power supply."""
     print("\n=== Test: SimCaenPS ===")
@@ -216,6 +222,7 @@ async def test_sim_caen_ps():
     print("  ✓ PASSED\n")
 
 
+@pytest.mark.asyncio
 async def test_sim_v1718_bridge():
     """Test simulated V1718 USB-VME bridge."""
     print("\n=== Test: SimV1718Bridge ===")
@@ -256,6 +263,7 @@ async def test_sim_v1718_bridge():
     print("  ✓ PASSED\n")
 
 
+@pytest.mark.asyncio
 async def test_sim_v965_word_format():
     """Test V965 event word format."""
     print("\n=== Test: SimV965 word format ===")
@@ -285,6 +293,7 @@ async def test_sim_v965_word_format():
     print("  ✓ PASSED\n")
 
 
+@pytest.mark.asyncio
 async def test_module_registry():
     """Test module registry."""
     print("\n=== Test: Module registry ===")

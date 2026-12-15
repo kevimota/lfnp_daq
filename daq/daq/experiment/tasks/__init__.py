@@ -51,6 +51,7 @@ class TaskContext:
         task_run_id: int,
         data_path: str,
         broadcaster: Optional["DataBroadcaster"] = None,
+        hardware_handles: Optional[dict[str, Any]] = None,
     ):
         self.task_fsm = task_fsm
         self.resource_arbiter = resource_arbiter
@@ -58,7 +59,7 @@ class TaskContext:
         self.task_run_id = task_run_id
         self.data_path = data_path
         self.broadcaster = broadcaster
-        self.hardware_handles: dict[str, Any] = {}  # plugin_id -> driver instance
+        self.hardware_handles: dict[str, Any] = dict(hardware_handles or {})
 
 
 class TaskRegistry:
@@ -86,10 +87,36 @@ class TaskRegistry:
 
 # Global task registry
 _task_registry = TaskRegistry()
+_builtins_registered = False
+
+
+def _register_builtin_tasks() -> None:
+    """Register the built-in experiment tasks on first registry use."""
+    global _builtins_registered
+    if _builtins_registered:
+        return
+    _builtins_registered = True
+
+    from .apply_state import ApplyDetectorStateTask
+    from .halt import HaltTask
+    from .scan import ScanTask
+    from .unified_scan import UnifiedScanTask
+    from .wait import WaitTask
+
+    for task_type, task_class in (
+        ("apply_detector_state", ApplyDetectorStateTask),
+        ("halt", HaltTask),
+        ("scan", ScanTask),
+        ("unified_scan", UnifiedScanTask),
+        ("wait", WaitTask),
+    ):
+        if task_type not in _task_registry.list():
+            _task_registry.register(task_type, task_class)
 
 
 def get_task_registry() -> TaskRegistry:
     """Get the global task registry."""
+    _register_builtin_tasks()
     return _task_registry
 
 

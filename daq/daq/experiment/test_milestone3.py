@@ -8,6 +8,7 @@ Tests cover:
 """
 
 import asyncio
+import pytest
 from unittest.mock import Mock, MagicMock, AsyncMock, patch
 from datetime import datetime
 
@@ -249,6 +250,7 @@ def test_stuck_ramp_detector_reset():
     print("  ✓ PASSED\n")
 
 
+@pytest.mark.asyncio
 async def test_check_pwr_on():
     """Test power on check."""
     print("\n=== Test: Check power on ===")
@@ -268,6 +270,7 @@ async def test_check_pwr_on():
     print("  ✓ PASSED\n")
 
 
+@pytest.mark.asyncio
 async def test_relaxation_wait():
     """Test relaxation wait."""
     print("\n=== Test: Relaxation wait ===")
@@ -281,6 +284,7 @@ async def test_relaxation_wait():
     print("  ✓ PASSED\n")
 
 
+@pytest.mark.asyncio
 async def test_wait_for_ramp_complete():
     """Test wait for ramp complete."""
     print("\n=== Test: Wait for ramp complete ===")
@@ -310,6 +314,7 @@ async def test_wait_for_ramp_complete():
     print("  ✓ PASSED\n")
 
 
+@pytest.mark.asyncio
 async def test_wait_for_ramp_timeout():
     """Test wait for ramp timeout."""
     print("\n=== Test: Wait for ramp timeout ===")
@@ -328,6 +333,7 @@ async def test_wait_for_ramp_timeout():
     print("  ✓ PASSED\n")
 
 
+@pytest.mark.asyncio
 async def test_check_all_channels_on():
     """Test check all channels on."""
     print("\n=== Test: Check all channels on ===")
@@ -355,6 +361,7 @@ async def test_check_all_channels_on():
     print("  ✓ PASSED\n")
 
 
+@pytest.mark.asyncio
 async def test_check_all_channels_on_all_on():
     """Test check all channels on when all are on."""
     print("\n=== Test: Check all channels on (all on) ===")
