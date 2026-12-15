@@ -165,12 +165,12 @@ def _canonical_dict(value: Any) -> dict:
     return value or {}
 
 
-# ── analysis scripts / jobs (runner arrives in M8) ────────────────
+# ── analysis scripts / jobs (M8 runner in DAQ) ────────────────────
 
 
 @router.get("/analysis-scripts")
-def list_analysis_scripts(current_user: CurrentUser):
-    return []  # Registered scripts are added by the M8 runner.
+async def list_analysis_scripts(current_user: CurrentUser):
+    return await _daq_request("GET", "/analysis-scripts")
 
 
 @router.get("/{experiment_id}/analysis-jobs", response_model=list[AnalysisJob])
@@ -183,7 +183,12 @@ def list_analysis_jobs(experiment_id: int, session: SessionDep, current_user: Cu
 
 
 @router.post("/{experiment_id}/analysis-jobs", status_code=202, response_model=AnalysisJob)
-def create_analysis_job(experiment_id: int, req: AnalysisJobCreate, session: SessionDep, current_user: CurrentUser):
+async def create_analysis_job(experiment_id: int, req: AnalysisJobCreate, session: SessionDep, current_user: CurrentUser):
+    """Create a job row and start it in the DAQ background runner.
+
+    ``params_json`` convention: ``{"files": [...], "params": {...},
+    "timeout_seconds": 60, "output_dir": "..."}`` (all optional).
+    """
     _require_experiment(session, experiment_id, current_user, roles=MEMBER)
     if req.workflow_run_id is not None:
         run = session.get(WorkflowRun, req.workflow_run_id)
@@ -199,6 +204,23 @@ def create_analysis_job(experiment_id: int, req: AnalysisJobCreate, session: Ses
     session.add(job)
     session.commit()
     session.refresh(job)
+    payload = req.params_json or {}
+    try:
+        await _daq_request("POST", "/analysis-jobs/run", {
+            "job_id": job.id,
+            "script_name": req.script_name,
+            "files": payload.get("files") or [],
+            "params": payload.get("params") or {},
+            "timeout_seconds": float(payload.get("timeout_seconds") or 60.0),
+            "output_dir": payload.get("output_dir"),
+        })
+    except HTTPException as exc:
+        job.status = "failed"
+        job.result_json = {"error": f"DAQ analysis start failed: {exc.detail}"}
+        job.finished_at = datetime.now(UTC)
+        session.add(job)
+        session.commit()
+        session.refresh(job)
     return _dump(job)
 
 

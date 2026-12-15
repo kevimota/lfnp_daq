@@ -52,6 +52,8 @@ def _make_client(monkeypatch):
 
     async def fake_daq_request(method, path, payload=None, timeout=15.0):
         daq_calls.append((method, path, payload))
+        if path == "/analysis-scripts":
+            return [{"name": "iv_knee_finder", "description": "Fit I-V knee"}]
         if path == "/definitions/preview":
             return {
                 "experiment": {"type": "Experiment", "name": "PreviewExp"},
@@ -219,9 +221,16 @@ def test_schedules_and_calibrations(monkeypatch):
 
 
 def test_analysis_job_create_is_pending(monkeypatch):
-    client, session, holder, _calls = _make_client(monkeypatch)
+    client, session, holder, calls = _make_client(monkeypatch)
     exp = _create_experiment(client)
-    resp = client.post(f"/experiments/{exp['id']}/analysis-jobs", json={"script_name": "iv_knee_finder"})
+    resp = client.post(f"/experiments/{exp['id']}/analysis-jobs", json={
+        "script_name": "iv_knee_finder",
+        "params_json": {"files": ["/data/daq/x.root"], "params": {}, "timeout_seconds": 30},
+    })
     assert resp.status_code == 202, resp.text
     assert resp.json()["status"] == "pending"
-    assert client.get("/experiments/analysis-scripts").json() == []
+    run_calls = [c for c in calls if c[1] == "/analysis-jobs/run"]
+    assert run_calls and run_calls[0][2]["job_id"] == resp.json()["id"]
+    assert run_calls[0][2]["files"] == ["/data/daq/x.root"]
+    scripts = client.get("/experiments/analysis-scripts").json()
+    assert [s["name"] for s in scripts] == ["iv_knee_finder"]

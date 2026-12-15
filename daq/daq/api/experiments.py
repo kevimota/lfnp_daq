@@ -12,6 +12,8 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from ..experiment.analysis.registry import SCRIPTS, script_names
+from ..experiment.analysis.runner import execute_job
 from ..experiment.loader import LoaderError, preview_definition
 from ..experiment.orchestrator import get_orchestrator
 from ..experiment.validator import SecurityViolation
@@ -20,6 +22,16 @@ _LOG = logging.getLogger("daq.api.experiments")
 router = APIRouter(prefix="/experiments", tags=["Experiments"])
 
 SESSION_FACTORY: Any = None  # test hook; defaults to core.db.get_session
+DATA_ROOT: Any = None  # test hook; defaults to $DAQ_DATA_ROOT or /data/daq
+_background_jobs: set = set()
+
+
+def _data_root() -> Path:
+    import os
+
+    if DATA_ROOT is not None:
+        return Path(DATA_ROOT)
+    return Path(os.getenv("DAQ_DATA_ROOT", "/data/daq"))
 
 
 def _session_factory():
@@ -46,6 +58,53 @@ class StartRequest(BaseModel):
 
 class CalibrationReviewRequest(BaseModel):
     reviewed_by_user_id: Optional[str] = None
+
+
+class AnalysisJobRunRequest(BaseModel):
+    job_id: int
+    script_name: str
+    files: list[str] = []
+    params: dict[str, Any] = {}
+    timeout_seconds: float = 60.0
+    output_dir: Optional[str] = None
+
+
+@router.get("/analysis-scripts")
+def list_analysis_scripts():
+    return script_names()
+
+
+@router.post("/analysis-jobs/run", status_code=202)
+async def run_analysis_job(req: AnalysisJobRunRequest):
+    import asyncio
+
+    if req.script_name not in SCRIPTS:
+        raise HTTPException(status_code=422, detail=f"Unknown analysis script: {req.script_name!r}")
+    root = _data_root().resolve()
+    resolved_files = []
+    for name in req.files:
+        path = Path(name).resolve()
+        if not str(path).startswith(str(root) + "/") and path != root:
+            raise HTTPException(status_code=400, detail=f"File outside data root: {name}")
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail=f"File not found: {name}")
+        resolved_files.append(str(path))
+    output_dir = None
+    if req.output_dir:
+        out = Path(req.output_dir).resolve()
+        if not str(out).startswith(str(root) + "/") and out != root:
+            raise HTTPException(status_code=400, detail="output_dir outside data root")
+        output_dir = out
+    task = asyncio.get_running_loop().create_task(
+        execute_job(
+            req.job_id, req.script_name, resolved_files, req.params,
+            timeout_seconds=req.timeout_seconds, output_dir=output_dir,
+            session_factory=_session_factory(),
+        )
+    )
+    _background_jobs.add(task)
+    task.add_done_callback(_background_jobs.discard)
+    return {"job_id": req.job_id, "status": "running", "script_name": req.script_name}
 
 
 @router.post("/definitions/preview")

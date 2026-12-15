@@ -102,6 +102,7 @@ def _register_builtin_tasks() -> None:
     from .halt import HaltTask
     from .hv_optimization import HVOptimizationTask
     from .pedestal_calibration import PedestalCalibrationTask
+    from .run_analysis import RunAnalysisTask
     from .scan import ScanTask
     from .stable_run import StableRunTask
     from .unified_scan import UnifiedScanTask
@@ -113,6 +114,7 @@ def _register_builtin_tasks() -> None:
         ("halt", HaltTask),
         ("hv_optimization", HVOptimizationTask),
         ("pedestal_calibration", PedestalCalibrationTask),
+        ("run_analysis", RunAnalysisTask),
         ("scan", ScanTask),
         ("stable_run", StableRunTask),
         ("unified_scan", UnifiedScanTask),
