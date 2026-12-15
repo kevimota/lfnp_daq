@@ -97,16 +97,22 @@ def _register_builtin_tasks() -> None:
         return
     _builtins_registered = True
 
+    from .apply_calibration import ApplyCalibrationTask
     from .apply_state import ApplyDetectorStateTask
     from .halt import HaltTask
+    from .hv_optimization import HVOptimizationTask
+    from .pedestal_calibration import PedestalCalibrationTask
     from .scan import ScanTask
     from .stable_run import StableRunTask
     from .unified_scan import UnifiedScanTask
     from .wait import WaitTask
 
     for task_type, task_class in (
+        ("apply_calibration", ApplyCalibrationTask),
         ("apply_detector_state", ApplyDetectorStateTask),
         ("halt", HaltTask),
+        ("hv_optimization", HVOptimizationTask),
+        ("pedestal_calibration", PedestalCalibrationTask),
         ("scan", ScanTask),
         ("stable_run", StableRunTask),
         ("unified_scan", UnifiedScanTask),
