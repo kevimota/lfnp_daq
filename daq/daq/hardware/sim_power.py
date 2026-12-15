@@ -53,6 +53,12 @@ class SimCaenPS:
             raise ValueError(f"Channel {slot}/{channel} out of range")
         return self._vmon[idx]
 
+    def read_voltage_limit(self, slot: int, channel: int) -> float:
+        idx = slot * 8 + channel
+        if idx >= self.n_channels:
+            raise ValueError(f"Channel {slot}/{channel} out of range")
+        return float(self.svmax)
+
     def read_current(self, slot: int, channel: int) -> float:
         self._update_ramps()
         idx = slot * 8 + channel

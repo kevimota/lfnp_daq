@@ -65,6 +65,35 @@ async def init_vme_modules(experiment) -> dict:
     return vme_modules
 
 
+async def init_correction_channels(experiment) -> list:
+    """Resolve detector HV channels that declare environmental correction."""
+    from ...core.db import get_session, Detector, DetectorChannel
+    from ..env_correction import make_correction_channel
+    from sqlmodel import select
+
+    channels = []
+    with get_session() as session:
+        for detector_ref in getattr(experiment, "detectors", []):
+            correction = getattr(detector_ref, "correction", None)
+            if correction is None:
+                continue
+            detector = session.exec(
+                select(Detector).where(Detector.name == detector_ref.name)
+            ).first()
+            if not detector:
+                raise ValueError(f"Detector '{detector_ref.name}' not found in database")
+            rows = session.exec(
+                select(DetectorChannel).where(DetectorChannel.detector_id == detector.id)
+            ).all()
+            for channel in rows:
+                if getattr(channel, "kind", "hv") != "hv":
+                    continue
+                channels.append(
+                    make_correction_channel(detector_ref.name, detector_ref, channel)
+                )
+    return channels
+
+
 async def init_digitizers(experiment) -> dict:
     """Initialise digitizer scanners from the experiment definition."""
     from ...hardware.digitizer_reader import DigitizerScanner

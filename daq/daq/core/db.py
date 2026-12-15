@@ -2,7 +2,7 @@ import os
 from sqlmodel import Session, create_engine, Field, SQLModel, Column
 from sqlalchemy import DateTime
 from sqlalchemy.dialects.postgresql import JSONB
-from typing import Optional, List
+from typing import Any, Optional, List
 from datetime import datetime, UTC
 
 
@@ -87,6 +87,20 @@ class DetectorChannel(SQLModel, table=True):
     rup_value: Optional[float] = None
     rdwn_value: Optional[float] = None
     is_orphaned: bool = Field(default=False)
+
+
+class SensorData(SQLModel, table=True):
+    __tablename__ = "sensor_data"
+    __table_args__ = {"extend_existing": True}
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(index=True)
+    data: dict[str, Any] = Field(default={}, sa_column=Column(JSONB))
+    timestamp: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        sa_type=DateTime(timezone=True),
+        index=True,
+    )
 
 
 class DAQConfigurationDB(SQLModel, table=True):

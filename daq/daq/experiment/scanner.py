@@ -21,6 +21,8 @@ import awkward as ak
 import numpy as np
 import uproot
 
+from .env_correction import EnvCorrectionController
+
 if TYPE_CHECKING:
     from ..hardware.power import CaenPSInterface
     from .dsl import Experiment
@@ -46,6 +48,7 @@ def _empty_list_column(n_rows: int, dtype) -> ak.Array:
 
 
 def _list_column(rows: list[list], dtype) -> ak.Array:
+    dtype = np.dtype(dtype)
     if not any(len(row) for row in rows):
         return _empty_list_column(len(rows), dtype)
     return ak.values_astype(ak.Array([[float(x) for x in r] if dtype.kind == "f" else list(r) for r in rows]), dtype)
@@ -93,10 +96,13 @@ def _records_to_columns(records: list[dict], schema: dict[str, tuple[bool, np.dt
             columns[field] = _list_column(rows, _list_dtype(field, dtype))
         else:
             scalar_dtype = np.dtype(np.int32) if field in ("event_id",) else (
-                np.uint64 if field == "timestamp_ms" else dtype
+                np.dtype(np.uint64) if field == "timestamp_ms" else dtype
             )
-            clean = [0 if value is None else value for value in values]
-            columns[field] = np.asarray(clean, dtype=scalar_dtype)
+            if scalar_dtype.kind in ("U", "O"):
+                columns[field] = ak.Array(["" if value is None else str(value) for value in values])
+            else:
+                clean = [0 if value is None else value for value in values]
+                columns[field] = np.asarray(clean, dtype=scalar_dtype)
     return columns
 
 
@@ -137,6 +143,8 @@ class HVMonitor:
     ):
         self.ps_interfaces = ps_interfaces
         self._setpoints: dict[tuple[int, int, int], float] = {}
+        self._vcorr: dict[tuple[int, int, int], float] = {}
+        self._env_values: list[float] = []
         self._snapshot: dict[str, Any] = {
             "timestamp_ms": int(time.time() * 1000),
             "channels": [],
@@ -158,6 +166,12 @@ class HVMonitor:
 
     def set_setpoint(self, ps_id: int, slot: int, channel: int, voltage: float) -> None:
         self._setpoints[(ps_id, slot, channel)] = float(voltage)
+
+    def set_vcorr(self, ps_id: int, slot: int, channel: int, voltage: float) -> None:
+        self._vcorr[(ps_id, slot, channel)] = float(voltage)
+
+    def set_env_values(self, values: list[float]) -> None:
+        self._env_values = [float(value) for value in values]
 
     def poll(self) -> dict:
         """Read every channel and replace the latest snapshot."""
@@ -182,7 +196,7 @@ class HVMonitor:
                     "slot": slot,
                     "channel": channel,
                     "vset": float(vset),
-                    "vcorr": float(vset),
+                    "vcorr": float(self._vcorr.get((ps_id, slot, channel), vset)),
                     "vmon": float(vmon),
                     "imon": float(imon),
                     "is_on": bool(status.get("is_on", False)),
@@ -214,7 +228,7 @@ class HVMonitor:
             "hv_vmon": [ch["vmon"] for ch in channels],
             "hv_imon": [ch["imon"] for ch in channels],
             "hv_vcorr": [ch["vcorr"] for ch in channels],
-            "env_values": [],
+            "env_values": list(self._env_values),
         }
 
     def monitoring_sample(self) -> dict:
@@ -229,7 +243,7 @@ class HVMonitor:
             "tripped": [ch["tripped"] for ch in channels],
             "overcurrent": [ch["overcurrent"] for ch in channels],
             "overvoltage": [ch["overvoltage"] for ch in channels],
-            "env_values": [],
+            "env_values": list(self._env_values),
         }
 
 
@@ -257,6 +271,12 @@ class ScanWriter:
         self.point_events: dict[int, list[dict]] = {}
         self.point_hv: dict[int, list[dict]] = {}
         self.point_status: dict[int, str] = {}
+        self.adjustments: list[dict] = []
+        self.env_correction: dict[str, Any] = {
+            "mode": str(scan_parameters.get("env_correction_mode", "active")),
+            "status": "idle",
+            "detectors": {},
+        }
         self.autosave_interval_events = autosave_interval_events
         self.autosave_interval_seconds = autosave_interval_seconds
         self._events_since_flush = 0
@@ -277,6 +297,13 @@ class ScanWriter:
         self.add_point(point_index)
         self.point_hv[point_index].append(sample)
         self.maybe_autosave()
+
+    def write_adjustment(self, row: dict) -> None:
+        self.adjustments.append(row)
+        self.maybe_autosave()
+
+    def set_env_correction(self, summary: dict) -> None:
+        self.env_correction = dict(summary)
 
     def finish_point(
         self,
@@ -310,6 +337,8 @@ class ScanWriter:
             "scan_parameters": self.scan_parameters,
             "points": points,
             "total_events": sum(len(v) for v in self.point_events.values()),
+            "total_adjustments": len(self.adjustments),
+            "env_correction": dict(self.env_correction),
         }
 
     def write_manifest(self) -> None:
@@ -354,6 +383,7 @@ class ScanWriter:
                 "hv_monitoring_rate_hz": float(self.scan_parameters["hv_monitoring_rate_hz"]),
                 "autosave_interval_events": int(self.scan_parameters["autosave_interval_events"]),
                 "autosave_interval_seconds": int(self.scan_parameters["autosave_interval_seconds"]),
+                "env_correction_mode": str(self.scan_parameters.get("env_correction_mode", "active")),
             }]),
             "point_parameters": point_parameters,
             "detector_names": _string_list(detector_names),
@@ -382,6 +412,11 @@ class ScanWriter:
                         f"point_{point_index:03d}/hv_monitoring",
                         _records_to_columns(hv_samples, schema),
                     )
+            if self.adjustments:
+                schema = _record_schema(self.adjustments)
+                root_file.mktree(
+                    "hv_adjustments", _records_to_columns(self.adjustments, schema)
+                )
             root_file["meta"] = self._meta()
         os.replace(tmp_path, self.file_path)
         self._events_since_flush = 0
@@ -413,6 +448,12 @@ class ExperimentScanner:
         ramp_tolerance_v: float = 1.0,
         ramp_timeout_seconds: float = 300.0,
         hv_channels: Optional[list[tuple[int, int, int]]] = None,
+        env_correction_mode: str = "active",
+        correction_channels: Optional[list[Any]] = None,
+        sensor_reader: Any = None,
+        now_fn: Any = None,
+        monotonic_fn: Any = None,
+        broadcaster: Any = None,
     ):
         if trigger_mode not in ("external", "software"):
             raise ValueError("trigger_mode must be 'external' or 'software'")
@@ -420,6 +461,8 @@ class ExperimentScanner:
             raise ValueError("triggers_per_point must be >= 0")
         if hv_monitoring_rate_hz <= 0:
             raise ValueError("hv_monitoring_rate_hz must be > 0")
+        if env_correction_mode not in ("off", "dry_run", "active"):
+            raise ValueError("env_correction_mode must be 'off', 'dry_run' or 'active'")
         self.experiment = experiment
         self.ps_interfaces = ps_interfaces
         self.vme_modules = vme_modules
@@ -434,6 +477,14 @@ class ExperimentScanner:
         self.ramp_tolerance_v = ramp_tolerance_v
         self.ramp_timeout_seconds = ramp_timeout_seconds
         self.hv_monitor = HVMonitor(ps_interfaces, hv_channels)
+        self.env_correction_mode = env_correction_mode
+        self._correction_channels = list(correction_channels or [])
+        self._sensor_reader = sensor_reader
+        self._now_fn = now_fn
+        self._monotonic_fn = monotonic_fn
+        self.env_controller: Any = None
+        self.broadcaster = broadcaster
+        self._saved_setpoints: dict[tuple[int, int, int], float] = {}
         self.writer: Optional[ScanWriter] = None
         self._next_hv_poll = 0.0
         self._stop_requested = False
@@ -449,6 +500,83 @@ class ExperimentScanner:
     def stopped(self) -> bool:
         return self._stop_requested
 
+    def _ensure_saved_setpoints(self) -> None:
+        for key in self.hv_monitor.channels:
+            self._saved_setpoints.setdefault(
+                key, float(self.hv_monitor._setpoints.get(key, 0.0))
+            )
+
+    async def _init_env_correction(self) -> None:
+        self._ensure_saved_setpoints()
+        self.env_controller = EnvCorrectionController(
+            mode=self.env_correction_mode,
+            channels=self._correction_channels,
+            ps_interfaces=self.ps_interfaces,
+            hv_monitor=self.hv_monitor,
+            saved_setpoints=self._saved_setpoints,
+            sensor_reader=self._sensor_reader,
+            now_fn=self._now_fn,
+            monotonic_fn=self._monotonic_fn,
+            ramp_tolerance_v=self.ramp_tolerance_v,
+            ramp_timeout_seconds=self.ramp_timeout_seconds,
+        )
+        await self.env_controller.prepare()
+        self._update_correction_manifest()
+
+    async def _record_adjustment_rows(self, rows: list[dict]) -> None:
+        if not rows:
+            return
+        for row in rows:
+            if self.writer is not None and hasattr(self.writer, "write_adjustment"):
+                self.writer.write_adjustment(row)
+            payload = dict(row)
+            try:
+                payload["sensor_inputs"] = json.loads(row["sensor_inputs_json"])
+            except (KeyError, ValueError):
+                payload["sensor_inputs"] = {}
+            level = "warning" if row.get("status") in (
+                "stale_sensor_hold",
+                "formula_error",
+                "write_failed",
+            ) else "info"
+            await self._emit("hv_adjustment", level=level, **payload)
+        self._update_correction_manifest()
+
+    async def _maybe_run_env_correction(self) -> None:
+        if self.env_controller is None or not self.env_controller.due():
+            return
+        rows = await self.env_controller.run_due()
+        await self._record_adjustment_rows(rows)
+
+    def _update_correction_manifest(self) -> None:
+        if self.env_controller is None:
+            return
+        payload = {
+            "mode": self.env_correction_mode,
+            "status": self.env_controller.status_summary(),
+            "detectors": dict(self.env_controller.last_status),
+        }
+        manifest = getattr(self, "manifest", None)
+        if manifest is not None:
+            manifest.data["env_correction"] = payload
+            manifest.write()
+        elif self.writer is not None and hasattr(self.writer, "set_env_correction"):
+            self.writer.set_env_correction(payload)
+
+    async def _emit(self, event_type: str, **payload: Any) -> None:
+        message = {"type": event_type, **payload}
+        if self.broadcaster is not None:
+            try:
+                result = self.broadcaster.broadcast(message)
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as exc:
+                _LOG.warning("Failed to broadcast %s event: %s", event_type, exc)
+        if event_type == "disk_warning":
+            _LOG.warning("%s", payload.get("message", "Disk space low"))
+        elif event_type == "hv_trip":
+            _LOG.error("%s", payload.get("message", "HV trip"))
+
     async def run(self, voltage_points: list[float]) -> Path:
         """Run the scan through all voltage points and return the ROOT path."""
         self.output_dir.mkdir(parents=True, exist_ok=True)
@@ -463,6 +591,7 @@ class ExperimentScanner:
                 "hv_monitoring_rate_hz": self.hv_monitoring_rate_hz,
                 "autosave_interval_events": self.autosave_interval_events,
                 "autosave_interval_seconds": self.autosave_interval_seconds,
+                "env_correction_mode": self.env_correction_mode,
             },
             point_voltages=voltage_points,
             autosave_interval_events=self.autosave_interval_events,
@@ -472,6 +601,7 @@ class ExperimentScanner:
         try:
             await self._configure_vme_modules()
             await self._configure_digitizers()
+            await self._init_env_correction()
             for point_idx, voltage in enumerate(voltage_points):
                 if self._stop_requested:
                     break
@@ -500,18 +630,29 @@ class ExperimentScanner:
         _LOG.info("Point %d: setting voltage to %.1f V", point_idx, voltage)
         self.writer.add_point(point_idx)
         point_start = time.monotonic()
-        self._set_voltage(voltage)
-        await self._wait_for_ramp(voltage)
+        targets: dict[tuple[int, int, int], float] = {}
+        if self.env_controller is not None:
+            self.env_controller.set_working_value(float(voltage))
+            commanded = {
+                (ch.ps_id, ch.slot, ch.channel): float(voltage)
+                for ch in self.env_controller.channels
+            }
+            resolved, rows = await self.env_controller.resolve_commanded(commanded)
+            targets.update(resolved)
+            await self._record_adjustment_rows(rows)
+        self._set_voltage(voltage, targets)
+        await self._wait_for_ramp(voltage, targets)
         self._clear_vme_modules()
 
         # Always take at least one monitoring sample per point.
         self._poll_and_record_hv(point_idx)
         self._next_hv_poll = time.monotonic() + 1.0 / self.hv_monitoring_rate_hz
 
-        await self._begin_digitizer_point(point_idx, voltage)
+        await self._begin_digitizer_point(point_idx, voltage, targets)
         events_written = 0
         try:
             while events_written < self.triggers_per_point and not self._stop_requested:
+                await self._maybe_run_env_correction()
                 self._maybe_poll_and_record_hv(point_idx)
                 await self._send_trigger()
                 for vme_events, flags in self._read_vme_batch():
@@ -528,14 +669,21 @@ class ExperimentScanner:
         self.writer.finish_point(point_idx, duration, status=status)
         _LOG.info("Point %d %s: %d events", point_idx, status, events_written)
 
-    def _set_voltage(self, voltage: float) -> None:
+    def _set_voltage(
+        self,
+        voltage: float,
+        targets: Optional[dict[tuple[int, int, int], float]] = None,
+    ) -> None:
         for ps_id, slot, channel in self.hv_monitor.channels:
+            key = (ps_id, slot, channel)
+            target = float((targets or {}).get(key, voltage))
             ps_iface = self.ps_interfaces[ps_id]
             ps_iface.connect()
             try:
-                ps_iface.set_voltage(slot, channel, voltage)
+                ps_iface.set_voltage(slot, channel, target)
                 ps_iface.power_on(slot, channel)
-                self.hv_monitor.set_setpoint(ps_id, slot, channel, voltage)
+                self.hv_monitor.set_setpoint(ps_id, slot, channel, target)
+                self._saved_setpoints[key] = target
             finally:
                 ps_iface.disconnect()
 
@@ -548,6 +696,7 @@ class ExperimentScanner:
                 ps_iface.set_voltage(slot, channel, 0.0)
                 ps_iface.power_off(slot, channel)
                 self.hv_monitor.set_setpoint(ps_id, slot, channel, 0.0)
+                self._saved_setpoints[(ps_id, slot, channel)] = 0.0
             except Exception as exc:
                 _LOG.warning("HV safe shutdown failed on PS%d ch%d/%d: %s", ps_id, slot, channel, exc)
             finally:
@@ -556,13 +705,19 @@ class ExperimentScanner:
                 except Exception:
                     pass
 
-    async def _wait_for_ramp(self, target_voltage: float) -> None:
+    async def _wait_for_ramp(
+        self,
+        target_voltage: float,
+        targets: Optional[dict[tuple[int, int, int], float]] = None,
+    ) -> None:
         deadline = time.monotonic() + self.ramp_timeout_seconds
         while True:
             if time.monotonic() > deadline:
                 raise TimeoutError(f"Ramp timeout after {self.ramp_timeout_seconds}s")
             all_settled = True
             for ps_id, slot, channel in self.hv_monitor.channels:
+                key = (ps_id, slot, channel)
+                target = float((targets or {}).get(key, target_voltage))
                 ps_iface = self.ps_interfaces[ps_id]
                 ps_iface.connect()
                 try:
@@ -580,7 +735,7 @@ class ExperimentScanner:
                     ps_iface.disconnect()
                 if status.get("ramping_up") or status.get("ramping_down"):
                     all_settled = False
-                elif abs(vmon - target_voltage) > self.ramp_tolerance_v:
+                elif abs(vmon - target) > self.ramp_tolerance_v:
                     all_settled = False
             if all_settled:
                 return
@@ -854,11 +1009,20 @@ class ExperimentScanner:
             if hasattr(digitizer, "configure"):
                 await self._maybe_await(digitizer.configure(cfg))
 
-    async def _begin_digitizer_point(self, point_idx: int, voltage: float) -> None:
+    async def _begin_digitizer_point(
+        self,
+        point_idx: int,
+        voltage: float,
+        targets: Optional[dict[tuple[int, int, int], float]] = None,
+    ) -> None:
         self._active_digitizer_points = []
         hv_channels = [
-            {"slot": slot, "channel": channel, "voltage": voltage}
-            for _, slot, channel in self.hv_monitor.channels
+            {
+                "slot": slot,
+                "channel": channel,
+                "voltage": float((targets or {}).get((ps_id, slot, channel), voltage)),
+            }
+            for ps_id, slot, channel in self.hv_monitor.channels
         ]
         for dig_id, digitizer in self.digitizers.items():
             if not hasattr(digitizer, "begin_point"):

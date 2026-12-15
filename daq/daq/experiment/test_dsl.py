@@ -40,22 +40,34 @@ def test_detector_ref():
 def test_env_correction():
     """Test EnvCorrection creation and serialization."""
     corr = EnvCorrection(
-        params={"T": "lab_temp"},
+        sensor="lab-esp32-1",
+        params={"T": "temperature"},
         formula="V0 * (1 + alpha * (T - T0))",
         constants={"alpha": 0.001, "T0": 20.0},
+        deadband_v=1.5,
+        max_step_v=4.0,
+        max_deviation_v=30.0,
+        max_sensor_age_seconds=120.0,
+        interval_seconds=10.0,
     )
-    assert corr.params["T"] == "lab_temp"
+    assert corr.sensor == "lab-esp32-1"
+    assert corr.params["T"] == "temperature"
     assert corr.formula == "V0 * (1 + alpha * (T - T0))"
 
     # Test serialization
     d = corr.to_dict()
     assert d["type"] == "EnvCorrection"
     assert "formula" in d
+    assert d["sensor"] == "lab-esp32-1"
+    assert d["max_step_v"] == 4.0
 
     # Test deserialization
     corr2 = EnvCorrection.from_dict(d)
+    assert corr2.sensor == corr.sensor
     assert corr2.params == corr.params
     assert corr2.formula == corr.formula
+    assert corr2.max_deviation_v == 30.0
+    assert corr2.interval_seconds == 10.0
 
 
 def test_vme_modules():
@@ -272,7 +284,8 @@ det = exp.add_detector(
     DetectorRef(
         name="TestDetector",
         correction=EnvCorrection(
-            params={"T": "lab_temp"},
+            sensor="lab-esp32-1",
+            params={"T": "temperature"},
             formula="V0 * (1 + alpha * (T - T0))",
             constants={"alpha": 0.001, "T0": 20.0},
         )

@@ -63,6 +63,7 @@ class StableRunManifest:
             "total_chunks": 0,
             "total_events": 0,
             "total_hv_samples": 0,
+            "total_adjustments": 0,
         }
 
     def add_chunk(self, chunk_index: int, file_path: Path) -> dict:
@@ -74,6 +75,7 @@ class StableRunManifest:
                 "status": "acquiring",
                 "events": 0,
                 "hv_samples": 0,
+                "adjustments": 0,
                 "started_at": datetime.now(UTC).isoformat(),
                 "finished_at": None,
                 "duration_seconds": None,
@@ -108,6 +110,9 @@ class StableRunManifest:
         self.data["total_events"] = sum(c.get("events", 0) for c in self.data["chunks"])
         self.data["total_hv_samples"] = sum(
             c.get("hv_samples", 0) for c in self.data["chunks"]
+        )
+        self.data["total_adjustments"] = sum(
+            c.get("adjustments", 0) for c in self.data["chunks"]
         )
         self.data["updated_at"] = datetime.now(UTC).isoformat()
 
@@ -144,6 +149,7 @@ class RunWriter:
         self.started_at = datetime.now(UTC).isoformat()
         self.events: list[dict] = []
         self.hv_samples: list[dict] = []
+        self.adjustments: list[dict] = []
         self._started_monotonic = time.monotonic()
         self._last_flush = time.monotonic()
         self._events_since_flush = 0
@@ -157,6 +163,10 @@ class RunWriter:
 
     def write_hv_sample(self, sample: dict) -> None:
         self.hv_samples.append(sample)
+        self.maybe_autosave()
+
+    def write_adjustment(self, row: dict) -> None:
+        self.adjustments.append(row)
         self.maybe_autosave()
 
     def maybe_autosave(self) -> None:
@@ -188,6 +198,7 @@ class RunWriter:
             "autosave_interval_events": int(p.get("autosave_interval_events", 100)),
             "autosave_interval_seconds": float(p.get("autosave_interval_seconds", 30.0)),
             "on_exit": str(p.get("on_exit", "standby")),
+            "env_correction_mode": str(p.get("env_correction_mode", "active")),
         }])
         return ak.Array({
             "experiment_definition_hash": np.asarray([definition_hash]),
@@ -209,6 +220,7 @@ class RunWriter:
             "status": "completed" if closed and self.status == "completed" else self.status,
             "events": len(self.events),
             "hv_samples": len(self.hv_samples),
+            "adjustments": len(self.adjustments),
             "duration_seconds": now - self._started_monotonic,
         }
         if closed:
@@ -230,6 +242,11 @@ class RunWriter:
                 schema = _record_schema(self.hv_samples)
                 root_file.mktree(
                     "hv_monitoring", _records_to_columns(self.hv_samples, schema)
+                )
+            if self.adjustments:
+                schema = _record_schema(self.adjustments)
+                root_file.mktree(
+                    "hv_adjustments", _records_to_columns(self.adjustments, schema)
                 )
             root_file["meta"] = self._meta()
         os.replace(tmp_path, self.file_path)
@@ -273,6 +290,11 @@ class StableRunScanner(ExperimentScanner):
         disk_critical_fraction: float = 0.02,
         disk_critical_min_free_bytes: int = 1 << 30,
         trigger_rate_hz: Optional[float] = None,
+        env_correction_mode: str = "active",
+        correction_channels: Optional[list[Any]] = None,
+        sensor_reader: Any = None,
+        now_fn: Any = None,
+        monotonic_fn: Any = None,
         ramp_tolerance_v: float = 1.0,
         ramp_timeout_seconds: float = 300.0,
     ):
@@ -291,6 +313,12 @@ class StableRunScanner(ExperimentScanner):
             ramp_tolerance_v=ramp_tolerance_v,
             ramp_timeout_seconds=ramp_timeout_seconds,
             hv_channels=hv_channels,
+            env_correction_mode=env_correction_mode,
+            correction_channels=correction_channels,
+            sensor_reader=sensor_reader,
+            now_fn=now_fn,
+            monotonic_fn=monotonic_fn,
+            broadcaster=broadcaster,
         )
         self.run_id = int(self.scan_id)
         self.duration_s = duration_s
@@ -299,7 +327,6 @@ class StableRunScanner(ExperimentScanner):
         self.max_chunk_events = max_chunk_events
         self.on_exit = on_exit
         self.task_fsm = task_fsm
-        self.broadcaster = broadcaster
         self.disk_usage_fn = disk_usage_fn
         self.disk_warning_fraction = float(disk_warning_fraction)
         self.disk_critical_fraction = float(disk_critical_fraction)
@@ -319,6 +346,7 @@ class StableRunScanner(ExperimentScanner):
             "autosave_interval_events": autosave_interval_events,
             "autosave_interval_seconds": autosave_interval_seconds,
             "on_exit": on_exit,
+            "env_correction_mode": env_correction_mode,
         }
         self._saved_setpoints: dict[tuple[int, int, int], float] = {}
         self._next_chunk_index = 1
@@ -373,6 +401,7 @@ class StableRunScanner(ExperimentScanner):
             self._started = True
             await self._configure_vme_modules()
             await self._configure_digitizers()
+            await self._init_env_correction()
 
             self._run_started = time.monotonic()
             deadline = (
@@ -403,6 +432,7 @@ class StableRunScanner(ExperimentScanner):
                 if self.writer is None:
                     continue
 
+                await self._maybe_run_env_correction()
                 self._maybe_poll_hv()
                 await self._send_trigger()
                 for vme_events, flags in self._read_vme_batch():
@@ -610,20 +640,6 @@ class StableRunScanner(ExperimentScanner):
         if fraction < self.disk_warning_fraction:
             return _DISK_WARNING
         return None
-
-    async def _emit(self, event_type: str, **payload: Any) -> None:
-        message = {"type": event_type, **payload}
-        if self.broadcaster is not None:
-            try:
-                result = self.broadcaster.broadcast(message)
-                if inspect.isawaitable(result):
-                    await result
-            except Exception as exc:
-                _LOG.warning("Failed to broadcast %s event: %s", event_type, exc)
-        if event_type == "disk_warning":
-            _LOG.warning("%s", payload.get("message", "Disk space low"))
-        elif event_type == "hv_trip":
-            _LOG.error("%s", payload.get("message", "HV trip"))
 
     async def _check_disk(self) -> Optional[str]:
         status = self._disk_status()

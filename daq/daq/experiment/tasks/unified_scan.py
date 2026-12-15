@@ -25,6 +25,9 @@ class UnifiedScanParams(BaseModel):
     hv_monitoring_rate_hz: float = Field(default=1.0, description="HV monitoring rate in Hz")
     autosave_interval_events: int = Field(default=100, description="AutoSave every N events")
     autosave_interval_seconds: int = Field(default=30, description="AutoSave every N seconds")
+    env_correction_mode: str = Field(
+        default="active", pattern="^(off|dry_run|active)$"
+    )
 
 
 class UnifiedScanTask(Task):
@@ -72,6 +75,16 @@ class UnifiedScanTask(Task):
             digitizers = context.hardware_handles.get("digitizers")
             if digitizers is None:
                 digitizers = await self._init_digitizers(experiment)
+            correction_channels = context.hardware_handles.get("correction_channels")
+            if (
+                params.env_correction_mode != "off"
+                and correction_channels is None
+                and any(
+                    getattr(det, "correction", None) is not None
+                    for det in getattr(experiment, "detectors", [])
+                )
+            ):
+                correction_channels = await self._init_correction_channels(experiment)
 
             scanner = ExperimentScanner(
                 experiment=experiment,
@@ -86,6 +99,12 @@ class UnifiedScanTask(Task):
                 autosave_interval_seconds=params.autosave_interval_seconds,
                 scan_id=context.task_run_id,
                 hv_channels=hv_channels,
+                env_correction_mode=params.env_correction_mode,
+                correction_channels=correction_channels,
+                sensor_reader=context.hardware_handles.get("sensor_reader"),
+                now_fn=context.hardware_handles.get("now_fn"),
+                monotonic_fn=context.hardware_handles.get("monotonic_fn"),
+                broadcaster=context.broadcaster,
             )
             context.hardware_handles["scanner"] = scanner
 
@@ -140,3 +159,9 @@ class UnifiedScanTask(Task):
         from .hardware_init import init_digitizers
 
         return await init_digitizers(experiment)
+
+    async def _init_correction_channels(self, experiment) -> list:
+        """Initialize environmental-correction HV channels from experiment definition."""
+        from .hardware_init import init_correction_channels
+
+        return await init_correction_channels(experiment)

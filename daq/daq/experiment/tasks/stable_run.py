@@ -10,7 +10,12 @@ from pydantic import BaseModel, Field
 
 from ..stable_run import StableRunScanner
 from ..tasks import Task, TaskContext
-from .hardware_init import init_digitizers, init_ps_interfaces, init_vme_modules
+from .hardware_init import (
+    init_correction_channels,
+    init_digitizers,
+    init_ps_interfaces,
+    init_vme_modules,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +35,7 @@ class StableRunParams(BaseModel):
     autosave_interval_events: int = Field(default=100, gt=0)
     autosave_interval_seconds: float = Field(default=30.0, gt=0)
     env_correction_mode: str = Field(
-        default="off", pattern="^(off|dry_run|active)$"
+        default="active", pattern="^(off|dry_run|active)$"
     )
     on_exit: str = Field(default="standby", pattern="^(standby|keep|off)$")
 
@@ -72,6 +77,16 @@ class StableRunTask(Task):
             digitizers = context.hardware_handles.get("digitizers")
             if digitizers is None:
                 digitizers = await init_digitizers(experiment)
+            correction_channels = context.hardware_handles.get("correction_channels")
+            if (
+                params.env_correction_mode != "off"
+                and correction_channels is None
+                and any(
+                    getattr(det, "correction", None) is not None
+                    for det in getattr(experiment, "detectors", [])
+                )
+            ):
+                correction_channels = await init_correction_channels(experiment)
 
             scanner = StableRunScanner(
                 experiment=experiment,
@@ -93,6 +108,11 @@ class StableRunTask(Task):
                 task_fsm=context.task_fsm,
                 broadcaster=context.broadcaster,
                 trigger_rate_hz=params.trigger_rate_hz,
+                env_correction_mode=params.env_correction_mode,
+                correction_channels=correction_channels,
+                sensor_reader=context.hardware_handles.get("sensor_reader"),
+                now_fn=context.hardware_handles.get("now_fn"),
+                monotonic_fn=context.hardware_handles.get("monotonic_fn"),
                 disk_usage_fn=context.hardware_handles.get("disk_usage_fn"),
                 disk_warning_fraction=context.hardware_handles.get(
                     "disk_warning_fraction", 0.10

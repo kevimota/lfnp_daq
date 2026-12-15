@@ -5,6 +5,8 @@ to the appropriate setpoints and managing power states.
 """
 
 import asyncio
+import inspect
+import json
 import logging
 from typing import Optional
 
@@ -21,6 +23,7 @@ class ApplyDetectorStateParams(BaseModel):
     target_state: str = Field(..., pattern="^(standby|on|off)$")
     ramp_timeout_seconds: float = 300.0
     check_pwr_on: bool = True  # XLFNP safety: check Pw before ramping
+    env_correction_mode: str = Field(default="active", pattern="^(off|dry_run|active)$")
 
 
 class ApplyDetectorStateTask(Task):
@@ -103,28 +106,37 @@ class ApplyDetectorStateTask(Task):
                         all_channels.append((det_name, ch, detector_ref))
 
             # Get power supply interfaces
-            from ...core.db import CaenPS
-            from caen_libs._caenhvwrappertypes import SystemType, LinkType
-            from ...hardware.power import CaenPSInterface
-
             # Collect all power supply IDs
             ps_ids = {ch.power_supply_id for _, ch, _ in all_channels}
-            
-            # Create power supply interfaces
-            ps_interfaces = {}
-            for ps_id in ps_ids:
-                with get_session() as session:
-                    ps = session.get(CaenPS, ps_id)
-                    if not ps:
-                        raise ValueError(f"Power supply {ps_id} not found")
 
-                    ps_interfaces[ps_id] = CaenPSInterface(
-                        SystemType(ps.system_type),
-                        LinkType(ps.link_type),
-                        ps.arg,
-                        ps.username,
-                        ps.password,
-                    )
+            ps_override = context.hardware_handles.get("ps_interfaces")
+            if ps_override is not None:
+                ps_interfaces = {ps_id: ps_override[ps_id] for ps_id in ps_ids}
+            else:
+                from ...core.db import CaenPS
+                from caen_libs._caenhvwrappertypes import SystemType, LinkType
+                from ...hardware.power import CaenPSInterface
+
+                ps_interfaces = {}
+                for ps_id in ps_ids:
+                    with get_session() as session:
+                        ps = session.get(CaenPS, ps_id)
+                        if not ps:
+                            raise ValueError(f"Power supply {ps_id} not found")
+
+                        ps_interfaces[ps_id] = CaenPSInterface(
+                            SystemType(ps.system_type),
+                            LinkType(ps.link_type),
+                            ps.arg,
+                            ps.username,
+                            ps.password,
+                        )
+
+            resolved_hv = {}
+            if params.target_state == "on":
+                resolved_hv = await self._resolve_hv_correction(
+                    context, params, all_channels, ps_interfaces, set(detector_names)
+                )
 
             # PARALLEL EXECUTION: Collect all commands first
             voltage_commands = []  # (ps_id, slot, channel, voltage, kind)
@@ -139,6 +151,10 @@ class ApplyDetectorStateTask(Task):
                         if ch.kind != kind:
                             continue
                         target_v = detector_ref.working_values.get(ch.label, ch.working_value)
+                        if kind == "hv":
+                            target_v = resolved_hv.get(
+                                (ch.power_supply_id, ch.slot, ch.channel), target_v
+                            )
                         voltage_commands.append((ch.power_supply_id, ch.slot, ch.channel, target_v, kind))
                         power_on_commands.append((ch.power_supply_id, ch.slot, ch.channel))
 
@@ -262,6 +278,87 @@ class ApplyDetectorStateTask(Task):
             _LOG.exception("Apply detector state task failed: %s", e)
             context.task_fsm.fail(str(e))
             return {"success": False, "error": str(e)}
+
+    async def _resolve_hv_correction(
+        self,
+        context: TaskContext,
+        params: ApplyDetectorStateParams,
+        all_channels: list,
+        ps_interfaces: dict,
+        detector_names: set[str],
+    ) -> dict[tuple[int, int, int], float]:
+        """Resolve corrected HV working setpoints for an ON transition."""
+        if params.env_correction_mode == "off":
+            return {}
+        from ..env_correction import EnvCorrectionController, make_correction_channel
+
+        channels = context.hardware_handles.get("correction_channels")
+        if channels is None:
+            channels = [
+                make_correction_channel(det_name, detector_ref, ch)
+                for det_name, ch, detector_ref in all_channels
+                if getattr(ch, "kind", "hv") == "hv"
+                and getattr(detector_ref, "correction", None) is not None
+            ]
+        else:
+            channels = [
+                ch for ch in channels if getattr(ch, "detector", None) in detector_names
+            ]
+        if not channels:
+            return {}
+
+        saved = {(ch.ps_id, ch.slot, ch.channel): 0.0 for ch in channels}
+        controller = EnvCorrectionController(
+            mode=params.env_correction_mode,
+            channels=channels,
+            ps_interfaces=ps_interfaces,
+            hv_monitor=None,
+            saved_setpoints=saved,
+            sensor_reader=context.hardware_handles.get("sensor_reader"),
+            now_fn=context.hardware_handles.get("now_fn"),
+            monotonic_fn=context.hardware_handles.get("monotonic_fn"),
+        )
+        await controller.prepare()
+        targets = {
+            (ch.ps_id, ch.slot, ch.channel): float(ch.working_value)
+            for ch in channels
+        }
+        resolved, rows = await controller.resolve_commanded(targets)
+        await self._emit_adjustments(context, rows)
+        return resolved
+
+    async def _emit_adjustments(self, context: TaskContext, rows: list[dict]) -> None:
+        for row in rows:
+            status = row.get("status")
+            level = "warning" if status in (
+                "stale_sensor_hold",
+                "formula_error",
+                "write_failed",
+            ) else "info"
+            if level == "warning":
+                _LOG.warning(
+                    "HV adjustment %s on %s ch%d/%d: %s",
+                    status,
+                    row.get("detector"),
+                    row.get("slot", 0),
+                    row.get("channel", 0),
+                    row.get("reason", ""),
+                )
+            if context.broadcaster is None:
+                continue
+            payload = dict(row)
+            try:
+                payload["sensor_inputs"] = json.loads(row["sensor_inputs_json"])
+            except (KeyError, ValueError):
+                payload["sensor_inputs"] = {}
+            try:
+                result = context.broadcaster.broadcast(
+                    {"type": "hv_adjustment", "level": level, **payload}
+                )
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as exc:
+                _LOG.warning("Failed to broadcast hv_adjustment event: %s", exc)
 
     async def _wait_for_all_ramps(
         self,
