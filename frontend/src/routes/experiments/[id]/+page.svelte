@@ -141,10 +141,28 @@
 	let previewTimer: ReturnType<typeof setTimeout> | undefined;
 	let savingDefinition = $state(false);
 
+	function starterTemplate(): string {
+		const name = String(exp?.name ?? 'MyExperiment').replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\s*\n\s*/g, ' ');
+		return `# LFNP experiment definition - edit and Save to activate.
+# Detector names must match detectors on the Detectors page.
+
+exp = Experiment(name="${name}", description="")
+
+# Add a detector (uncomment and set the name):
+# exp.add_detector(DetectorRef(name="MyDetector"))
+`;
+	}
+
+	function insertStarterTemplate() {
+		if (editorValue.trim() && !confirm('Replace the editor contents with the starter template?')) return;
+		editorValue = starterTemplate();
+	}
+
 	async function loadVersions() {
 		try {
 			const { data } = await api.get(`/experiments/${experimentId}/definitions`);
 			versions = data;
+			if (versions.length === 0 && !editorValue.trim()) editorValue = starterTemplate();
 		} catch {}
 	}
 
@@ -644,6 +662,7 @@
 							<option value={v.id}>v{v.version_number} · {String(v.content_hash).slice(0, 8)}{v.id === exp.active_definition_version_id ? ' (active)' : ''}</option>
 						{/each}
 					</select>
+					<button class="btn btn-outline btn-sm" onclick={insertStarterTemplate}>Starter template</button>
 					<button class="btn btn-primary btn-sm" disabled={savingDefinition} onclick={saveDefinition}>
 						{#if savingDefinition}<span class="loading loading-spinner loading-sm"></span>{/if} Save &amp; activate
 					</button>
