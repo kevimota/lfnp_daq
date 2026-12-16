@@ -4,8 +4,10 @@ CRITICAL events (HV trip, DAQ restart during a run, disk <2%) always deliver.
 WARNING/INFO are rate-limited per experiment (default 1 per 5 minutes;
 subsequent events in the window are coalesced away — shortcut: upgrade to a
 digest queue when operators miss detail). Transports: stdlib ``smtplib`` for
-email (SMTP_* env config) and ``httpx`` webhooks (Telegram/Slack/Discord).
-Recipient preferences come from ``experiment_member`` rows.
+email and ``httpx`` webhooks (Telegram/Slack/Discord). Transport settings come
+from the admin Settings page (``app_settings.notifications``), falling back to
+``SMTP_*`` env vars when that row does not exist yet. Recipient preferences come
+from ``experiment_member`` rows; the admin default webhook receives every alert.
 """
 
 from __future__ import annotations
@@ -79,6 +81,36 @@ class NotificationService:
         self._send_email_fn = send_email_fn or self._smtp_send
         self._post_webhook_fn = post_webhook_fn or self._httpx_post
         self._last_sent: dict[tuple[int, str], float] = {}
+        self.default_webhook_url: Optional[str] = None
+
+    def _apply_db_settings(self) -> None:
+        """Admin-configured transport settings (``app_settings.notifications``) win over env.
+
+        The env vars below remain the fallback for deployments that never opened
+        the admin settings page.
+        """
+        try:
+            from ..core.db import AppSetting, get_session
+
+            factory = self._session_factory or get_session
+            with factory() as session:
+                setting = session.get(AppSetting, "notifications")
+        except Exception as exc:
+            _LOG.debug("Could not load notification settings: %s", exc)
+            return
+        if setting is None:
+            return
+        value = setting.value or {}
+        self.smtp_host = value.get("smtp_host") or None
+        try:
+            self.smtp_port = int(value.get("smtp_port") or 587)
+        except (TypeError, ValueError):
+            self.smtp_port = 587
+        self.smtp_user = value.get("smtp_user") or None
+        self.smtp_password = value.get("smtp_password") or None
+        self.smtp_from = value.get("smtp_from") or self.smtp_user
+        self.use_tls = bool(value.get("use_tls", True))
+        self.default_webhook_url = value.get("default_webhook_url") or None
 
     # -- recipients --------------------------------------------------
 
@@ -130,12 +162,21 @@ class NotificationService:
         async with httpx.AsyncClient(timeout=10, verify=False) as client:
             await client.post(url, json=payload)
 
+    async def _send_webhook(self, url: str, payload: dict) -> None:
+        try:
+            result = self._post_webhook_fn(url, payload)
+            if inspect.isawaitable(result):
+                await result
+        except Exception as exc:
+            _LOG.warning("Failed to send notification webhook: %s", exc)
+
     # -- main entry point --------------------------------------------
 
     async def notify(self, experiment_id: int, category: str, subject: str, message: str) -> bool:
         """Send to members respecting category rate limits. Returns True if sent."""
         if category not in (CRITICAL, WARNING, INFO):
             raise ValueError(f"Unknown notification category: {category}")
+        self._apply_db_settings()
         now = self._monotonic()
         if category != CRITICAL:
             key = (int(experiment_id), category)
@@ -145,6 +186,7 @@ class NotificationService:
                 return False
             self._last_sent[key] = now
 
+        payload = {"text": f"{subject}\n{message}", "subject": subject, "message": message, "category": category}
         recipients = self._recipients(experiment_id)
         sent = False
         for recipient in recipients:
@@ -159,13 +201,12 @@ class NotificationService:
                     _LOG.warning("Failed to send notification email to %s: %s", email, exc)
             webhook = recipient.get("webhook_url")
             if webhook:
-                try:
-                    result = self._post_webhook_fn(webhook, {"text": f"{subject}\n{message}", "subject": subject, "message": message, "category": category})
-                    if inspect.isawaitable(result):
-                        await result
-                    sent = True
-                except Exception as exc:
-                    _LOG.warning("Failed to send notification webhook: %s", exc)
+                await self._send_webhook(webhook, payload)
+                sent = True
+        # Lab-wide fallback channel, in addition to per-member webhooks.
+        if self.default_webhook_url and self.default_webhook_url not in {r.get("webhook_url") for r in recipients}:
+            await self._send_webhook(self.default_webhook_url, payload)
+            sent = True
         return sent
 
     async def notify_event(self, experiment_id: int, event_type: str, subject: str, message: str, payload: Optional[dict] = None) -> bool:

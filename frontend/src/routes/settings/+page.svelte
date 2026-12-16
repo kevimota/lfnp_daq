@@ -25,6 +25,53 @@
   let loading = $state(true);
   let saving = $state(false);
 
+  let notif = $state({
+    smtp_host: '',
+    smtp_port: 587,
+    smtp_user: '',
+    smtp_password: '',
+    smtp_from: '',
+    use_tls: true,
+    default_webhook_url: '',
+    smtp_password_set: false
+  });
+  let savingNotif = $state(false);
+
+  async function loadNotifications() {
+    const { data } = await api.get('/settings/notifications');
+    notif = {
+      smtp_host: data.smtp_host ?? '',
+      smtp_port: data.smtp_port ?? 587,
+      smtp_user: data.smtp_user ?? '',
+      smtp_password: '',
+      smtp_from: data.smtp_from ?? '',
+      use_tls: data.use_tls ?? true,
+      default_webhook_url: data.default_webhook_url ?? '',
+      smtp_password_set: !!data.smtp_password_set
+    };
+  }
+
+  async function saveNotifications() {
+    savingNotif = true;
+    try {
+      const { data } = await api.put('/settings/notifications', {
+        smtp_host: notif.smtp_host,
+        smtp_port: Number(notif.smtp_port) || 587,
+        smtp_user: notif.smtp_user,
+        smtp_password: notif.smtp_password,
+        smtp_from: notif.smtp_from,
+        use_tls: notif.use_tls,
+        default_webhook_url: notif.default_webhook_url
+      });
+      notif = { ...notif, smtp_password: '', smtp_password_set: !!data.smtp_password_set };
+      toast.success('Notification settings saved');
+    } catch {
+      toast.error('Failed to save notification settings');
+    } finally {
+      savingNotif = false;
+    }
+  }
+
   onMount(async () => {
     await auth.init();
     if (!$userInfo?.is_superuser) {
@@ -40,6 +87,7 @@
       if (Array.isArray(raw)) {
         charts = raw.map((c: any) => ({ sensor: c.sensor ?? '', attribute: c.attribute ?? '', unit: c.unit ?? '' }));
       }
+      await loadNotifications();
     } catch {}
     loading = false;
   });
@@ -173,5 +221,62 @@
         </button>
       </div>
     {/if}
+  </div>
+</div>
+
+<div class="card bg-base-200 mt-4">
+  <div class="card-body">
+    <h2 class="card-title text-lg">Notifications (email &amp; webhook)</h2>
+    <p class="text-sm text-base-content/60 mb-2">
+      Used by the DAQ for experiment alerts (trips, stale sensors, disk space, calibration proposals). Leave SMTP host empty to disable email; webhooks still work.
+      Members can also set their own webhook in the experiment's Members tab.
+    </p>
+
+    <div class="grid gap-3 md:grid-cols-2">
+      <label class="form-control">
+        <span class="label-text mb-1">SMTP host</span>
+        <input class="input input-bordered" placeholder="smtp.example.com" bind:value={notif.smtp_host} />
+      </label>
+      <label class="form-control">
+        <span class="label-text mb-1">SMTP port</span>
+        <input type="number" class="input input-bordered" bind:value={notif.smtp_port} />
+      </label>
+      <label class="form-control">
+        <span class="label-text mb-1">SMTP user</span>
+        <input class="input input-bordered" placeholder="daq@example.com" bind:value={notif.smtp_user} />
+      </label>
+      <label class="form-control">
+        <span class="label-text mb-1">SMTP password</span>
+        <input
+          type="password"
+          class="input input-bordered"
+          placeholder={notif.smtp_password_set ? 'Stored — leave blank to keep' : 'Not set'}
+          bind:value={notif.smtp_password}
+        />
+      </label>
+      <label class="form-control">
+        <span class="label-text mb-1">From address</span>
+        <input class="input input-bordered" placeholder="Defaults to SMTP user" bind:value={notif.smtp_from} />
+      </label>
+      <label class="label cursor-pointer justify-start gap-2 mt-6">
+        <input type="checkbox" class="toggle toggle-sm" bind:checked={notif.use_tls} />
+        STARTTLS
+      </label>
+      <label class="form-control md:col-span-2">
+        <span class="label-text mb-1">Default webhook URL</span>
+        <input class="input input-bordered" placeholder="https://hooks.slack.com/services/…" bind:value={notif.default_webhook_url} />
+        <span class="label-text-alt mt-1">Receives every alert, in addition to per-member webhooks.</span>
+      </label>
+    </div>
+
+    <div class="card-actions justify-end mt-4">
+      <button class="btn btn-primary" onclick={saveNotifications} disabled={savingNotif || loading}>
+        {#if savingNotif}
+          <span class="loading loading-spinner loading-sm"></span>
+        {/if}
+        <Save class="size-4" />
+        Save
+      </button>
+    </div>
   </div>
 </div>

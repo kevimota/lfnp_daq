@@ -335,3 +335,11 @@ class DAQRuns(SQLModel, table=True):
         default_factory=lambda: datetime.now(UTC),
         sa_type=DateTime(timezone=True),
     )
+
+
+class AppSetting(SQLModel, table=True):
+    __tablename__ = "app_settings"
+    __table_args__ = {"extend_existing": True}
+
+    key: str = Field(primary_key=True)
+    value: Any = Field(default={}, sa_column=Column(JSONB))

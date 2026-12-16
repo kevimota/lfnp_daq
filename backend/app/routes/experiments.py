@@ -298,13 +298,36 @@ def delete_experiment(experiment_id: int, session: SessionDep, current_user: Cur
 # ── members ───────────────────────────────────────────────────────
 
 
-@router.get("/{experiment_id}/members", response_model=list[ExperimentMember])
+def _member_payload(session: Session, member: ExperimentMember) -> dict:
+    payload = _dump(member)
+    user = session.get(User, member.user_id)
+    payload["username"] = user.username if user else None
+    payload["email"] = user.email if user else None
+    payload["full_name"] = user.full_name if user else None
+    return payload
+
+
+@router.get("/{experiment_id}/members")
 def list_members(experiment_id: int, session: SessionDep, current_user: CurrentUser):
     _require_experiment(session, experiment_id, current_user)
-    return [_dump(m) for m in session.exec(select(ExperimentMember).where(ExperimentMember.experiment_id == experiment_id)).all()]
+    members = session.exec(select(ExperimentMember).where(ExperimentMember.experiment_id == experiment_id)).all()
+    return [_member_payload(session, m) for m in members]
 
 
-@router.post("/{experiment_id}/members", status_code=201, response_model=ExperimentMember)
+@router.get("/{experiment_id}/member-candidates")
+def list_member_candidates(experiment_id: int, session: SessionDep, current_user: CurrentUser):
+    """Users not yet members — same owner gate as adding one."""
+    _require_experiment(session, experiment_id, current_user, roles=OWNER)
+    member_ids = {m.user_id for m in session.exec(select(ExperimentMember).where(ExperimentMember.experiment_id == experiment_id)).all()}
+    users = session.exec(select(User)).all()
+    return [
+        {"id": str(u.id), "username": u.username, "email": u.email, "full_name": u.full_name}
+        for u in sorted(users, key=lambda u: u.username)
+        if u.id not in member_ids
+    ]
+
+
+@router.post("/{experiment_id}/members", status_code=201)
 def add_member(experiment_id: int, req: MemberCreate, session: SessionDep, current_user: CurrentUser):
     _require_experiment(session, experiment_id, current_user, roles=OWNER)
     if req.role not in ("editor", "operator"):
@@ -320,10 +343,10 @@ def add_member(experiment_id: int, req: MemberCreate, session: SessionDep, curre
     session.add(member)
     session.commit()
     session.refresh(member)
-    return _dump(member)
+    return _member_payload(session, member)
 
 
-@router.put("/{experiment_id}/members/{user_id}", response_model=ExperimentMember)
+@router.put("/{experiment_id}/members/{user_id}")
 def update_member(experiment_id: int, user_id: uuid.UUID, req: MemberUpdate, session: SessionDep, current_user: CurrentUser):
     _require_experiment(session, experiment_id, current_user, roles=OWNER)
     member = _membership(session, experiment_id, user_id)
@@ -342,7 +365,7 @@ def update_member(experiment_id: int, user_id: uuid.UUID, req: MemberUpdate, ses
     session.add(member)
     session.commit()
     session.refresh(member)
-    return _dump(member)
+    return _member_payload(session, member)
 
 
 @router.delete("/{experiment_id}/members/{user_id}")

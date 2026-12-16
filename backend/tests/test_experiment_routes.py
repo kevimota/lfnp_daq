@@ -100,14 +100,22 @@ def test_experiment_crud_and_member_roles(monkeypatch):
     # creator is owner member
     members = client.get(f"/experiments/{exp_id}/members").json()
     assert [m["role"] for m in members] == ["owner"]
+    assert members[0]["username"] == "owner1" and members[0]["email"]
+
+    # candidates exclude existing members and are owner-only
+    candidates = client.get(f"/experiments/{exp_id}/member-candidates")
+    assert candidates.status_code == 200
+    assert "owner1" not in [c["username"] for c in candidates.json()]
 
     # owner adds editor
     resp = client.post(f"/experiments/{exp_id}/members", json={"user_id": str(editor.id), "role": "editor"})
     assert resp.status_code == 201, resp.text
+    assert resp.json()["username"] == "editor1"
 
     # editor cannot add members, but can update experiment
     holder["user"] = editor
     assert client.post(f"/experiments/{exp_id}/members", json={"user_id": str(other.id), "role": "operator"}).status_code == 403
+    assert client.get(f"/experiments/{exp_id}/member-candidates").status_code == 403
     assert client.put(f"/experiments/{exp_id}", json={"description": "by editor"}).status_code == 200
 
     # operator is read-only for definitions

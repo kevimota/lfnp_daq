@@ -389,11 +389,24 @@
 
 	// ── Members ───────────────────────────────────────────────────
 	let memberForm = $state({ user_id: '', role: 'operator', notify_email: true, webhook_url: '' });
+	let memberCandidates: any[] = $state([]);
 
 	async function fetchMembers() {
 		try {
 			members = (await api.get(`/experiments/${experimentId}/members`)).data;
 		} catch {}
+	}
+
+	async function fetchMemberCandidates() {
+		try {
+			memberCandidates = (await api.get(`/experiments/${experimentId}/member-candidates`)).data;
+		} catch {
+			// Non-owners get 403 here; the UUID field stays available as fallback.
+		}
+	}
+
+	function memberLabel(member: any) {
+		return member.full_name || member.username || member.user_id;
 	}
 
 	async function addMember() {
@@ -406,7 +419,7 @@
 			});
 			toast.success('Member added');
 			memberForm = { user_id: '', role: 'operator', notify_email: true, webhook_url: '' };
-			await fetchMembers();
+			await Promise.all([fetchMembers(), fetchMemberCandidates()]);
 		} catch (err) {
 			toast.error(formatApiError(err, 'Failed to add member'));
 		}
@@ -415,7 +428,7 @@
 	async function updateMemberRole(userId: string, role: string) {
 		try {
 			await api.put(`/experiments/${experimentId}/members/${userId}`, { role });
-			await fetchMembers();
+			await Promise.all([fetchMembers(), fetchMemberCandidates()]);
 		} catch (err) {
 			toast.error(formatApiError(err, 'Failed to update member'));
 		}
@@ -424,7 +437,7 @@
 	async function removeMember(userId: string) {
 		try {
 			await api.delete(`/experiments/${experimentId}/members/${userId}`);
-			await fetchMembers();
+			await Promise.all([fetchMembers(), fetchMemberCandidates()]);
 		} catch (err) {
 			toast.error(formatApiError(err, 'Failed to remove member'));
 		}
@@ -433,7 +446,7 @@
 	// ── lifecycle ─────────────────────────────────────────────────
 	onMount(async () => {
 		await fetchExperiment();
-		await Promise.all([fetchWorkflows(), fetchSchedules(), fetchArtifacts(), fetchJobs(), fetchScripts(), fetchMembers(), loadDetectorNames(), loadVersions()]);
+		await Promise.all([fetchWorkflows(), fetchSchedules(), fetchArtifacts(), fetchJobs(), fetchScripts(), fetchMembers(), fetchMemberCandidates(), loadDetectorNames(), loadVersions()]);
 		await pollDashboard();
 		connectWs();
 		pollTimer = setInterval(pollDashboard, 2000);
@@ -821,11 +834,15 @@
 			<div class="flex flex-col gap-4">
 				<div class="overflow-x-auto rounded-box border border-base-300 bg-base-100">
 					<table class="table-zebra table w-full">
-						<thead><tr><th>User ID</th><th>Role</th><th>Notify email</th><th>Webhook</th><th></th></tr></thead>
+						<thead><tr><th>User</th><th>Role</th><th>Notify email</th><th>Webhook</th><th></th></tr></thead>
 						<tbody>
 							{#each members as member (member.user_id)}
 								<tr>
-									<td class="font-mono text-xs">{member.user_id}</td>
+									<td>
+										<div class="font-semibold">{memberLabel(member)}</div>
+										<div class="text-xs opacity-60">{member.email ?? 'no email'}</div>
+										<div class="font-mono text-[10px] opacity-40">{member.user_id}</div>
+									</td>
 									<td>
 										<select class="select select-bordered select-xs" value={member.role} onchange={(e) => updateMemberRole(member.user_id, (e.target as HTMLSelectElement).value)}>
 											<option value="owner">owner</option>
@@ -847,7 +864,16 @@
 					<div class="card-body gap-2">
 						<h3 class="font-semibold">Add member</h3>
 						<div class="grid gap-2 md:grid-cols-4">
-							<input class="input input-bordered font-mono text-xs" placeholder="User UUID (Admin → Users)" bind:value={memberForm.user_id} />
+							{#if memberCandidates.length}
+								<select class="select select-bordered" bind:value={memberForm.user_id}>
+									<option value="" disabled>Select user…</option>
+									{#each memberCandidates as candidate (candidate.id)}
+										<option value={candidate.id}>{candidate.full_name || candidate.username} — {candidate.email}</option>
+									{/each}
+								</select>
+							{:else}
+								<input class="input input-bordered font-mono text-xs" placeholder="User UUID (Admin → Users)" bind:value={memberForm.user_id} />
+							{/if}
 							<select class="select select-bordered" bind:value={memberForm.role}>
 								<option value="editor">editor</option>
 								<option value="operator">operator</option>

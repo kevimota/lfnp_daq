@@ -101,6 +101,62 @@ async def test_notification_rate_limiting_and_transports():
     assert len(hooks) == 4
 
 
+@pytest.mark.asyncio
+async def test_notification_settings_from_db_and_default_webhook():
+    class _SettingsSession:
+        def __init__(self, value):
+            self.value = value
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, model, ident):
+            if ident != "notifications" or self.value is None:
+                return None
+            return SimpleNamespace(value=self.value)
+
+        def exec(self, statement):
+            return SimpleNamespace(all=lambda: [])
+
+    hooks = []
+    settings = {
+        "smtp_host": "db.example",
+        "smtp_port": 2525,
+        "smtp_user": "dbuser",
+        "smtp_password": "dbpass",
+        "smtp_from": "alerts@example.com",
+        "use_tls": False,
+        "default_webhook_url": "https://hooks.example/lab",
+    }
+    service = NotificationService(
+        smtp_host=None,
+        smtp_from=None,
+        session_factory=lambda: _SettingsSession(settings),
+        send_email_fn=lambda *a: None,
+        post_webhook_fn=lambda url, payload: hooks.append(url),
+    )
+    assert await service.notify(9, CRITICAL, "Trip", "bad") is True
+    assert service.smtp_host == "db.example"
+    assert service.smtp_port == 2525
+    assert service.smtp_from == "alerts@example.com"
+    assert service.use_tls is False
+    assert hooks == ["https://hooks.example/lab"]
+
+    # No stored row -> env/constructor values remain in force.
+    fallback = NotificationService(
+        smtp_host="env.example",
+        session_factory=lambda: _SettingsSession(None),
+        send_email_fn=lambda *a: None,
+        post_webhook_fn=lambda url, payload: None,
+    )
+    await fallback.notify(9, CRITICAL, "Trip", "bad")
+    assert fallback.smtp_host == "env.example"
+    assert fallback.default_webhook_url is None
+
+
 # ── db_log ────────────────────────────────────────────────────────
 
 
