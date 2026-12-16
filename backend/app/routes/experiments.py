@@ -11,7 +11,7 @@ from typing import Any, Optional
 import httpx
 import jwt
 import websockets
-from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, WebSocket
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
@@ -360,12 +360,24 @@ def update_member(experiment_id: int, user_id: uuid.UUID, req: MemberUpdate, ses
         member.role = req.role
     if req.notify_email is not None:
         member.notify_email = req.notify_email
-    if req.webhook_url is not None:
-        member.webhook_url = req.webhook_url
+    if "webhook_url" in req.model_fields_set:
+        member.webhook_url = req.webhook_url or None
     session.add(member)
     session.commit()
     session.refresh(member)
     return _member_payload(session, member)
+
+
+@router.post("/{experiment_id}/members/{user_id}/webhook/test")
+async def test_member_webhook(experiment_id: int, user_id: uuid.UUID, session: SessionDep, current_user: CurrentUser, req: MemberUpdate = Body(default=None)):
+    _require_experiment(session, experiment_id, current_user, roles=OWNER)
+    member = _membership(session, experiment_id, user_id)
+    if not member:
+        raise HTTPException(status_code=404, detail="Member not found")
+    url = ((req.webhook_url if req else None) or member.webhook_url or "").strip()
+    if not url:
+        raise HTTPException(status_code=422, detail="Set a webhook URL first")
+    return await _daq_request("POST", "/notifications/test", {"webhook_url": url}, timeout=20.0)
 
 
 @router.delete("/{experiment_id}/members/{user_id}")

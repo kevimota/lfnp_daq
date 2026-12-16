@@ -4,6 +4,7 @@
   import { auth, userInfo } from '$lib/auth';
   import api from '$lib/api';
   import { toast } from '$lib/toast';
+  import { formatApiError } from '$lib/apiError';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
 
@@ -32,10 +33,11 @@
     smtp_password: '',
     smtp_from: '',
     use_tls: true,
-    default_webhook_url: '',
     smtp_password_set: false
   });
   let savingNotif = $state(false);
+  let testRecipient = $state('');
+  let sendingTest = $state(false);
 
   async function loadNotifications() {
     const { data } = await api.get('/settings/notifications');
@@ -46,7 +48,6 @@
       smtp_password: '',
       smtp_from: data.smtp_from ?? '',
       use_tls: data.use_tls ?? true,
-      default_webhook_url: data.default_webhook_url ?? '',
       smtp_password_set: !!data.smtp_password_set
     };
   }
@@ -60,15 +61,34 @@
         smtp_user: notif.smtp_user,
         smtp_password: notif.smtp_password,
         smtp_from: notif.smtp_from,
-        use_tls: notif.use_tls,
-        default_webhook_url: notif.default_webhook_url
+        use_tls: notif.use_tls
       });
       notif = { ...notif, smtp_password: '', smtp_password_set: !!data.smtp_password_set };
       toast.success('Notification settings saved');
+      return true;
     } catch {
       toast.error('Failed to save notification settings');
+      return false;
     } finally {
       savingNotif = false;
+    }
+  }
+
+  async function sendTestEmail() {
+    if (!testRecipient.trim()) {
+      toast.error('Enter an email address to send the test to');
+      return;
+    }
+    // The DAQ reads the stored settings, so save the form first.
+    if (!(await saveNotifications())) return;
+    sendingTest = true;
+    try {
+      await api.post('/settings/notifications/test', { email: testRecipient.trim() });
+      toast.success(`Test email sent to ${testRecipient.trim()}`);
+    } catch (err) {
+      toast.error(formatApiError(err, 'Failed to send test email'));
+    } finally {
+      sendingTest = false;
     }
   }
 
@@ -88,6 +108,7 @@
         charts = raw.map((c: any) => ({ sensor: c.sensor ?? '', attribute: c.attribute ?? '', unit: c.unit ?? '' }));
       }
       await loadNotifications();
+      testRecipient = $userInfo?.email ?? '';
     } catch {}
     loading = false;
   });
@@ -226,27 +247,27 @@
 
 <div class="card bg-base-200 mt-4">
   <div class="card-body">
-    <h2 class="card-title text-lg">Notifications (email &amp; webhook)</h2>
+    <h2 class="card-title text-lg">Email notifications (SMTP)</h2>
     <p class="text-sm text-base-content/60 mb-2">
-      Used by the DAQ for experiment alerts (trips, stale sensors, disk space, calibration proposals). Leave SMTP host empty to disable email; webhooks still work.
-      Members can also set their own webhook in the experiment's Members tab.
+      Used by the DAQ for experiment alerts (trips, stale sensors, disk space, calibration proposals). Leave SMTP host empty to disable email.
+      Webhooks are configured per member in each experiment's Members tab.
     </p>
 
-    <div class="grid gap-3 md:grid-cols-2">
-      <label class="form-control">
-        <span class="label-text mb-1">SMTP host</span>
+    <div class="flex flex-col gap-4">
+      <label class="form-control flex flex-col">
+        <span class="label-text">SMTP host</span>
         <input class="input input-bordered" placeholder="smtp.example.com" bind:value={notif.smtp_host} />
       </label>
-      <label class="form-control">
-        <span class="label-text mb-1">SMTP port</span>
+      <label class="form-control flex flex-col">
+        <span class="label-text">SMTP port</span>
         <input type="number" class="input input-bordered" bind:value={notif.smtp_port} />
       </label>
-      <label class="form-control">
-        <span class="label-text mb-1">SMTP user</span>
+      <label class="form-control flex flex-col">
+        <span class="label-text">SMTP user</span>
         <input class="input input-bordered" placeholder="daq@example.com" bind:value={notif.smtp_user} />
       </label>
-      <label class="form-control">
-        <span class="label-text mb-1">SMTP password</span>
+      <label class="form-control flex flex-col">
+        <span class="label-text">SMTP password</span>
         <input
           type="password"
           class="input input-bordered"
@@ -254,29 +275,34 @@
           bind:value={notif.smtp_password}
         />
       </label>
-      <label class="form-control">
-        <span class="label-text mb-1">From address</span>
+      <label class="form-control flex flex-col">
+        <span class="label-text">From address</span>
         <input class="input input-bordered" placeholder="Defaults to SMTP user" bind:value={notif.smtp_from} />
       </label>
-      <label class="label cursor-pointer justify-start gap-2 mt-6">
-        <input type="checkbox" class="toggle toggle-sm" bind:checked={notif.use_tls} />
-        STARTTLS
+      <label class="form-control flex flex-col">
+        <span class="label-text">STARTTLS</span>
+        <input type="checkbox" class="toggle toggle-sm mt-1" bind:checked={notif.use_tls} />
       </label>
-      <label class="form-control md:col-span-2">
-        <span class="label-text mb-1">Default webhook URL</span>
-        <input class="input input-bordered" placeholder="https://hooks.slack.com/services/…" bind:value={notif.default_webhook_url} />
-        <span class="label-text-alt mt-1">Receives every alert, in addition to per-member webhooks.</span>
+      <label class="form-control flex flex-col">
+        <span class="label-text">Test recipient email</span>
+        <input type="email" class="input input-bordered" placeholder="you@example.com" bind:value={testRecipient} />
+        <span class="text-xs text-base-content/60 mt-1">“Save and send test” saves these settings first, then sends a test alert via the DAQ.</span>
       </label>
-    </div>
-
-    <div class="card-actions justify-end mt-4">
-      <button class="btn btn-primary" onclick={saveNotifications} disabled={savingNotif || loading}>
-        {#if savingNotif}
-          <span class="loading loading-spinner loading-sm"></span>
-        {/if}
-        <Save class="size-4" />
-        Save
-      </button>
+      <div class="flex justify-end gap-2">
+        <button class="btn btn-outline" onclick={sendTestEmail} disabled={sendingTest || savingNotif || loading}>
+          {#if sendingTest}
+            <span class="loading loading-spinner loading-sm"></span>
+          {/if}
+          Save and send test email
+        </button>
+        <button class="btn btn-primary" onclick={saveNotifications} disabled={savingNotif || loading}>
+          {#if savingNotif}
+            <span class="loading loading-spinner loading-sm"></span>
+          {/if}
+          <Save class="size-4" />
+          Save
+        </button>
+      </div>
     </div>
   </div>
 </div>

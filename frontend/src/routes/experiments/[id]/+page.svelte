@@ -393,7 +393,8 @@
 
 	async function fetchMembers() {
 		try {
-			members = (await api.get(`/experiments/${experimentId}/members`)).data;
+			const { data } = await api.get(`/experiments/${experimentId}/members`);
+			members = data.map((m: any) => ({ ...m, webhook_url: m.webhook_url ?? '' }));
 		} catch {}
 	}
 
@@ -431,6 +432,28 @@
 			await Promise.all([fetchMembers(), fetchMemberCandidates()]);
 		} catch (err) {
 			toast.error(formatApiError(err, 'Failed to update member'));
+		}
+	}
+
+	async function updateMemberWebhook(userId: string, webhookUrl: string) {
+		try {
+			await api.put(`/experiments/${experimentId}/members/${userId}`, { webhook_url: webhookUrl.trim() || null });
+			toast.success('Webhook updated');
+			await fetchMembers();
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to update webhook'));
+			await fetchMembers();
+		}
+	}
+
+	async function testMemberWebhook(member: any) {
+		try {
+			await api.post(`/experiments/${experimentId}/members/${member.user_id}/webhook/test`, {
+				webhook_url: (member.webhook_url ?? '').trim()
+			});
+			toast.success(`Test webhook sent for ${memberLabel(member)}`);
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to send test webhook'));
 		}
 	}
 
@@ -851,7 +874,23 @@
 										</select>
 									</td>
 									<td>{member.notify_email ? '✓' : '—'}</td>
-									<td class="max-w-40 truncate font-mono text-xs">{member.webhook_url ?? '—'}</td>
+									<td>
+										<div class="flex items-center gap-1">
+											<input
+												class="input input-bordered input-xs w-48 font-mono"
+												placeholder="Webhook URL (optional)"
+												bind:value={member.webhook_url}
+												onchange={(e) => updateMemberWebhook(member.user_id, (e.target as HTMLInputElement).value)}
+											/>
+											<button
+												class="btn btn-xs btn-outline"
+												disabled={!member.webhook_url?.trim()}
+												onclick={() => testMemberWebhook(member)}
+											>
+												Test
+											</button>
+										</div>
+									</td>
 									<td><button class="btn btn-xs btn-ghost text-error" onclick={() => removeMember(member.user_id)}><Trash2 size={12} /></button></td>
 								</tr>
 							{:else}

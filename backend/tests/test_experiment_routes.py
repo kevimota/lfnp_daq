@@ -112,6 +112,18 @@ def test_experiment_crud_and_member_roles(monkeypatch):
     assert resp.status_code == 201, resp.text
     assert resp.json()["username"] == "editor1"
 
+    # owner can set and clear a member webhook (Members tab inline edit)
+    resp = client.put(f"/experiments/{exp_id}/members/{editor.id}", json={"webhook_url": "https://hooks.example/x"})
+    assert resp.status_code == 200 and resp.json()["webhook_url"] == "https://hooks.example/x"
+    resp = client.put(f"/experiments/{exp_id}/members/{editor.id}", json={"webhook_url": None})
+    assert resp.status_code == 200 and resp.json()["webhook_url"] is None
+
+    # owner can send a test webhook (explicit URL or stored member URL)
+    resp = client.post(f"/experiments/{exp_id}/members/{editor.id}/webhook/test", json={"webhook_url": "https://hooks.example/x"})
+    assert resp.status_code == 200, resp.text
+    assert ("POST", "/notifications/test", {"webhook_url": "https://hooks.example/x"}) in _calls
+    assert client.post(f"/experiments/{exp_id}/members/{editor.id}/webhook/test", json={}).status_code == 422
+
     # editor cannot add members, but can update experiment
     holder["user"] = editor
     assert client.post(f"/experiments/{exp_id}/members", json={"user_id": str(other.id), "role": "operator"}).status_code == 403

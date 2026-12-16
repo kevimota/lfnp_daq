@@ -6,8 +6,8 @@ subsequent events in the window are coalesced away — shortcut: upgrade to a
 digest queue when operators miss detail). Transports: stdlib ``smtplib`` for
 email and ``httpx`` webhooks (Telegram/Slack/Discord). Transport settings come
 from the admin Settings page (``app_settings.notifications``), falling back to
-``SMTP_*`` env vars when that row does not exist yet. Recipient preferences come
-from ``experiment_member`` rows; the admin default webhook receives every alert.
+``SMTP_*`` env vars when that row does not exist yet. Webhooks are per-member
+(``experiment_member.webhook_url``, set in the experiment Members tab).
 """
 
 from __future__ import annotations
@@ -81,7 +81,6 @@ class NotificationService:
         self._send_email_fn = send_email_fn or self._smtp_send
         self._post_webhook_fn = post_webhook_fn or self._httpx_post
         self._last_sent: dict[tuple[int, str], float] = {}
-        self.default_webhook_url: Optional[str] = None
 
     def _apply_db_settings(self) -> None:
         """Admin-configured transport settings (``app_settings.notifications``) win over env.
@@ -110,7 +109,6 @@ class NotificationService:
         self.smtp_password = value.get("smtp_password") or None
         self.smtp_from = value.get("smtp_from") or self.smtp_user
         self.use_tls = bool(value.get("use_tls", True))
-        self.default_webhook_url = value.get("default_webhook_url") or None
 
     # -- recipients --------------------------------------------------
 
@@ -203,10 +201,6 @@ class NotificationService:
             if webhook:
                 await self._send_webhook(webhook, payload)
                 sent = True
-        # Lab-wide fallback channel, in addition to per-member webhooks.
-        if self.default_webhook_url and self.default_webhook_url not in {r.get("webhook_url") for r in recipients}:
-            await self._send_webhook(self.default_webhook_url, payload)
-            sent = True
         return sent
 
     async def notify_event(self, experiment_id: int, event_type: str, subject: str, message: str, payload: Optional[dict] = None) -> bool:

@@ -44,6 +44,7 @@ def get_settings(
 def get_notification_settings(session: SessionDep):
     setting = session.get(AppSetting, "notifications")
     value = dict(setting.value or {}) if setting else {}
+    value.pop("default_webhook_url", None)  # webhook config lives in the experiment Members tab
     # Never return the SMTP password; the UI only needs to know one is stored.
     value["smtp_password_set"] = bool(value.pop("smtp_password", None))
     return value
@@ -58,7 +59,8 @@ def put_notification_settings(session: SessionDep, value: dict = Body(...)):
     if value.get("smtp_password"):
         stored["smtp_password"] = str(value["smtp_password"])
     # Fields the operator clears must actually be cleared.
-    for field in ("smtp_host", "smtp_user", "smtp_from", "default_webhook_url"):
+    stored.pop("default_webhook_url", None)
+    for field in ("smtp_host", "smtp_user", "smtp_from"):
         if field in value:
             stored[field] = str(value[field] or "").strip() or None
     if "smtp_port" in value:
@@ -72,6 +74,18 @@ def put_notification_settings(session: SessionDep, value: dict = Body(...)):
     _store(session, "notifications", stored)
     session.commit()
     return get_notification_settings(session)
+
+
+@router.post("/notifications/test", dependencies=[Depends(get_current_active_superuser)])
+async def test_notification_settings(value: dict = Body(...)):
+    """Send a test email through the DAQ notifier using the stored settings."""
+    from .experiments import _daq_request
+
+    email = str(value.get("email") or "").strip() or None
+    webhook_url = str(value.get("webhook_url") or "").strip() or None
+    if not email and not webhook_url:
+        raise HTTPException(status_code=422, detail="Provide an email or webhook_url to test")
+    return await _daq_request("POST", "/notifications/test", {"email": email, "webhook_url": webhook_url}, timeout=20.0)
 
 
 @router.put("/{key}", dependencies=[Depends(get_current_active_superuser)])

@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from ..experiment.analysis.registry import SCRIPTS, script_names
 from ..experiment.analysis.runner import execute_job
 from ..experiment.loader import LoaderError, preview_definition
+from ..experiment.notifications import NotificationService
 from ..experiment.orchestrator import get_orchestrator
 from ..experiment.validator import SecurityViolation
 
@@ -60,6 +61,11 @@ class CalibrationReviewRequest(BaseModel):
     reviewed_by_user_id: Optional[str] = None
 
 
+class NotificationTestRequest(BaseModel):
+    email: Optional[str] = None
+    webhook_url: Optional[str] = None
+
+
 class AnalysisJobRunRequest(BaseModel):
     job_id: int
     script_name: str
@@ -67,6 +73,46 @@ class AnalysisJobRunRequest(BaseModel):
     params: dict[str, Any] = {}
     timeout_seconds: float = 60.0
     output_dir: Optional[str] = None
+
+
+@router.post("/notifications/test")
+async def test_notification(req: NotificationTestRequest):
+    """Send one test alert through the real transport (admin Settings + env fallback)."""
+    import inspect as _inspect
+
+    email = (req.email or "").strip() or None
+    webhook_url = (req.webhook_url or "").strip() or None
+    if not email and not webhook_url:
+        raise HTTPException(status_code=422, detail="Provide an email or webhook_url to test")
+
+    service = NotificationService(session_factory=_session_factory())
+    service._apply_db_settings()
+    subject = "LFNP DAQ test notification"
+    message = "This is a test alert from the LFNP DAQ notification settings. If you received this, alerts are configured correctly."
+    result = {"email_sent": False, "webhook_sent": False}
+
+    if email:
+        if not service.smtp_host:
+            raise HTTPException(status_code=422, detail="SMTP is not configured (Admin → Settings → Email notifications)")
+        try:
+            sent = service._send_email_fn(email, subject, message, service.smtp_from or "")
+            if _inspect.isawaitable(sent):
+                await sent
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Failed to send test email: {exc}")
+        result["email_sent"] = True
+
+    if webhook_url:
+        payload = {"text": f"{subject}\n{message}", "subject": subject, "message": message, "category": "info"}
+        try:
+            sent = service._post_webhook_fn(webhook_url, payload)
+            if _inspect.isawaitable(sent):
+                await sent
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Failed to send test webhook: {exc}")
+        result["webhook_sent"] = True
+
+    return result
 
 
 @router.get("/analysis-scripts")

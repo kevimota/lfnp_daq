@@ -102,7 +102,7 @@ async def test_notification_rate_limiting_and_transports():
 
 
 @pytest.mark.asyncio
-async def test_notification_settings_from_db_and_default_webhook():
+async def test_notification_settings_from_db():
     class _SettingsSession:
         def __init__(self, value):
             self.value = value
@@ -119,7 +119,8 @@ async def test_notification_settings_from_db_and_default_webhook():
             return SimpleNamespace(value=self.value)
 
         def exec(self, statement):
-            return SimpleNamespace(all=lambda: [])
+            member = SimpleNamespace(user_id="x", notify_email=False, webhook_url="https://hooks.example/member", role="owner")
+            return SimpleNamespace(all=lambda: [member])
 
     hooks = []
     settings = {
@@ -129,7 +130,6 @@ async def test_notification_settings_from_db_and_default_webhook():
         "smtp_password": "dbpass",
         "smtp_from": "alerts@example.com",
         "use_tls": False,
-        "default_webhook_url": "https://hooks.example/lab",
     }
     service = NotificationService(
         smtp_host=None,
@@ -143,7 +143,8 @@ async def test_notification_settings_from_db_and_default_webhook():
     assert service.smtp_port == 2525
     assert service.smtp_from == "alerts@example.com"
     assert service.use_tls is False
-    assert hooks == ["https://hooks.example/lab"]
+    assert hooks == ["https://hooks.example/member"]
+    assert not hasattr(service, "default_webhook_url")
 
     # No stored row -> env/constructor values remain in force.
     fallback = NotificationService(
@@ -154,7 +155,35 @@ async def test_notification_settings_from_db_and_default_webhook():
     )
     await fallback.notify(9, CRITICAL, "Trip", "bad")
     assert fallback.smtp_host == "env.example"
-    assert fallback.default_webhook_url is None
+
+
+def test_daq_notification_test_endpoint(monkeypatch):
+    from daq.api import experiments as api_experiments
+
+    emails, hooks = [], []
+
+    class FakeNotifier:
+        def __init__(self, session_factory=None):
+            self.smtp_host = "smtp.example"
+            self.smtp_from = "daq@example.com"
+            self._send_email_fn = lambda to, subj, body, frm: emails.append((to, frm))
+            self._post_webhook_fn = lambda url, payload: hooks.append((url, payload["category"]))
+
+        def _apply_db_settings(self):
+            pass
+
+    monkeypatch.setattr(api_experiments, "NotificationService", FakeNotifier)
+    app = FastAPI()
+    app.include_router(api_experiments.router, prefix="/daq")
+    client = TestClient(app, raise_server_exceptions=False)
+
+    resp = client.post("/daq/experiments/notifications/test", json={"email": "op@example.com", "webhook_url": "https://hooks.example/x"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"email_sent": True, "webhook_sent": True}
+    assert emails == [("op@example.com", "daq@example.com")]
+    assert hooks == [("https://hooks.example/x", "info")]
+
+    assert client.post("/daq/experiments/notifications/test", json={}).status_code == 422
 
 
 # ── db_log ────────────────────────────────────────────────────────

@@ -44,12 +44,12 @@ def test_notification_settings_password_roundtrip_and_redaction():
             "smtp_password": "secret",
             "smtp_from": "",
             "use_tls": False,
-            "default_webhook_url": "https://hooks.example/lab",
         },
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert "smtp_password" not in body
+    assert "default_webhook_url" not in body
     assert body["smtp_password_set"] is True
     assert body["smtp_port"] == 2525
     assert body["smtp_from"] is None  # cleared -> falls back to SMTP user in DAQ
@@ -79,3 +79,22 @@ def test_notification_settings_hidden_from_generic_get():
     assert listed.json()["overview_sensors"]
     assert client.get("/settings", params={"key": "notifications"}).status_code == 403
     assert client.put("/settings/notifications", json={"smtp_password": "x"}).status_code == 200
+
+
+def test_notification_test_proxy(monkeypatch):
+    from app.routes import experiments as exp_routes
+
+    client, _session = _make_client()
+    calls = []
+
+    async def fake_daq_request(method, path, payload=None, timeout=15.0):
+        calls.append((method, path, payload))
+        return {"email_sent": True, "webhook_sent": False}
+
+    monkeypatch.setattr(exp_routes, "_daq_request", fake_daq_request)
+
+    resp = client.post("/settings/notifications/test", json={"email": " op@example.com "})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["email_sent"] is True
+    assert calls == [("POST", "/notifications/test", {"email": "op@example.com", "webhook_url": None})]
+    assert client.post("/settings/notifications/test", json={}).status_code == 422
