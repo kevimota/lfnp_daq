@@ -23,6 +23,7 @@ class Experiment(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str = Field(unique=True, index=True)
     description: str = Field(default="")
+    telegram_chat_id: Optional[str] = Field(default=None)
     active_definition_version_id: Optional[int] = Field(default=None, foreign_key="experiment_definition_version.id")
     deleted_at: Optional[datetime] = Field(default=None, sa_type=DateTime(timezone=True))
     created_at: datetime = _ts()
@@ -38,7 +39,6 @@ class ExperimentMember(SQLModel, table=True):
     user_id: uuid.UUID = Field(foreign_key="user.id", index=True)
     role: str = Field(default="operator")  # owner | editor | operator
     notify_email: bool = Field(default=True)
-    webhook_url: Optional[str] = Field(default=None)
     created_at: datetime = _ts()
 
 
@@ -177,6 +177,7 @@ class AnalysisJob(SQLModel, table=True):
 class ExperimentCreate(SQLModel):
     name: str
     description: str = ""
+    telegram_chat_id: Optional[str] = None
 
 
 class ExperimentUpdate(SQLModel):
@@ -184,17 +185,19 @@ class ExperimentUpdate(SQLModel):
     description: Optional[str] = None
 
 
+class TelegramChatUpdate(SQLModel):
+    chat_id: Optional[str] = None
+
+
 class MemberCreate(SQLModel):
     user_id: uuid.UUID
     role: str = Field(default="operator")
     notify_email: bool = True
-    webhook_url: Optional[str] = None
 
 
 class MemberUpdate(SQLModel):
     role: Optional[str] = Field(default=None)
     notify_email: Optional[bool] = None
-    webhook_url: Optional[str] = None
 
 
 class DefinitionPreviewRequest(SQLModel):

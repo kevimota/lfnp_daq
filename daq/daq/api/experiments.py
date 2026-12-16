@@ -63,7 +63,8 @@ class CalibrationReviewRequest(BaseModel):
 
 class NotificationTestRequest(BaseModel):
     email: Optional[str] = None
-    webhook_url: Optional[str] = None
+    telegram: bool = False
+    experiment_id: Optional[int] = None
 
 
 class AnalysisJobRunRequest(BaseModel):
@@ -81,15 +82,14 @@ async def test_notification(req: NotificationTestRequest):
     import inspect as _inspect
 
     email = (req.email or "").strip() or None
-    webhook_url = (req.webhook_url or "").strip() or None
-    if not email and not webhook_url:
-        raise HTTPException(status_code=422, detail="Provide an email or webhook_url to test")
+    if not email and not req.telegram:
+        raise HTTPException(status_code=422, detail="Provide an email or telegram=True to test")
 
     service = NotificationService(session_factory=_session_factory())
     service._apply_db_settings()
     subject = "LFNP DAQ test notification"
     message = "This is a test alert from the LFNP DAQ notification settings. If you received this, alerts are configured correctly."
-    result = {"email_sent": False, "webhook_sent": False}
+    result = {"email_sent": False, "telegram_sent": False}
 
     if email:
         if not service.smtp_host:
@@ -102,15 +102,17 @@ async def test_notification(req: NotificationTestRequest):
             raise HTTPException(status_code=502, detail=f"Failed to send test email: {exc}")
         result["email_sent"] = True
 
-    if webhook_url:
-        payload = {"text": f"{subject}\n{message}", "subject": subject, "message": message, "category": "info"}
-        try:
-            sent = service._post_webhook_fn(webhook_url, payload)
-            if _inspect.isawaitable(sent):
-                await sent
-        except Exception as exc:
-            raise HTTPException(status_code=502, detail=f"Failed to send test webhook: {exc}")
-        result["webhook_sent"] = True
+    if req.telegram:
+        if req.experiment_id is None:
+            raise HTTPException(status_code=422, detail="experiment_id is required for a Telegram test")
+        if not service.telegram_bot_token:
+            raise HTTPException(status_code=422, detail="Telegram bot token is not configured (Admin → Settings → Telegram alerts)")
+        chat_id = service._experiment_chat_id(req.experiment_id)
+        if not chat_id:
+            raise HTTPException(status_code=422, detail="No Telegram chat ID set for this experiment")
+        if not await service._send_telegram(chat_id, subject, message):
+            raise HTTPException(status_code=502, detail="Failed to send test Telegram message (check bot token, chat ID, and that the bot is in the group)")
+        result["telegram_sent"] = True
 
     return result
 

@@ -112,17 +112,19 @@ def test_experiment_crud_and_member_roles(monkeypatch):
     assert resp.status_code == 201, resp.text
     assert resp.json()["username"] == "editor1"
 
-    # owner can set and clear a member webhook (Members tab inline edit)
-    resp = client.put(f"/experiments/{exp_id}/members/{editor.id}", json={"webhook_url": "https://hooks.example/x"})
-    assert resp.status_code == 200 and resp.json()["webhook_url"] == "https://hooks.example/x"
-    resp = client.put(f"/experiments/{exp_id}/members/{editor.id}", json={"webhook_url": None})
-    assert resp.status_code == 200 and resp.json()["webhook_url"] is None
+    # Telegram chat: set at creation, changeable by owner/editor/superuser
+    created = client.post("/experiments", json={"name": f"Chat-{uuid.uuid4().hex[:8]}", "telegram_chat_id": "-100111"})
+    assert created.status_code == 201 and created.json()["telegram_chat_id"] == "-100111"
 
-    # owner can send a test webhook (explicit URL or stored member URL)
-    resp = client.post(f"/experiments/{exp_id}/members/{editor.id}/webhook/test", json={"webhook_url": "https://hooks.example/x"})
+    resp = client.put(f"/experiments/{exp_id}/telegram-chat", json={"chat_id": "-100999"})
+    assert resp.status_code == 200 and resp.json()["telegram_chat_id"] == "-100999"
+    resp = client.post(f"/experiments/{exp_id}/telegram/test")
     assert resp.status_code == 200, resp.text
-    assert ("POST", "/notifications/test", {"webhook_url": "https://hooks.example/x"}) in _calls
-    assert client.post(f"/experiments/{exp_id}/members/{editor.id}/webhook/test", json={}).status_code == 422
+    assert ("POST", "/notifications/test", {"telegram": True, "experiment_id": exp_id}) in _calls
+
+    holder["user"] = editor
+    resp = client.put(f"/experiments/{exp_id}/telegram-chat", json={"chat_id": "-100888"})
+    assert resp.status_code == 200 and resp.json()["telegram_chat_id"] == "-100888"
 
     # editor cannot add members, but can update experiment
     holder["user"] = editor
@@ -136,6 +138,8 @@ def test_experiment_crud_and_member_roles(monkeypatch):
     session.commit()
     holder["user"] = other
     assert client.post(f"/experiments/{exp_id}/definitions", json={"canonical_json": {"name": "x"}}).status_code == 403
+    assert client.put(f"/experiments/{exp_id}/telegram-chat", json={"chat_id": "-100000"}).status_code == 403
+    assert client.post(f"/experiments/{exp_id}/telegram/test").status_code == 403
     assert client.get(f"/experiments/{exp_id}").status_code == 200
 
     # last-owner guards

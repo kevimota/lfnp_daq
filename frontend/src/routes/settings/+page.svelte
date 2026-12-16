@@ -39,6 +39,27 @@
   let testRecipient = $state('');
   let sendingTest = $state(false);
 
+  let telegram = $state({ bot_token: '', bot_token_set: false });
+  let savingTelegram = $state(false);
+
+  async function loadTelegram() {
+    const { data } = await api.get('/settings/telegram');
+    telegram = { bot_token: '', bot_token_set: !!data.bot_token_set };
+  }
+
+  async function saveTelegram() {
+    savingTelegram = true;
+    try {
+      const { data } = await api.put('/settings/telegram', { bot_token: telegram.bot_token });
+      telegram = { bot_token: '', bot_token_set: !!data.bot_token_set };
+      toast.success('Telegram settings saved');
+    } catch {
+      toast.error('Failed to save Telegram settings');
+    } finally {
+      savingTelegram = false;
+    }
+  }
+
   async function loadNotifications() {
     const { data } = await api.get('/settings/notifications');
     notif = {
@@ -108,6 +129,7 @@
         charts = raw.map((c: any) => ({ sensor: c.sensor ?? '', attribute: c.attribute ?? '', unit: c.unit ?? '' }));
       }
       await loadNotifications();
+      await loadTelegram();
       testRecipient = $userInfo?.email ?? '';
     } catch {}
     loading = false;
@@ -250,7 +272,6 @@
     <h2 class="card-title text-lg">Email notifications (SMTP)</h2>
     <p class="text-sm text-base-content/60 mb-2">
       Used by the DAQ for experiment alerts (trips, stale sensors, disk space, calibration proposals). Leave SMTP host empty to disable email.
-      Webhooks are configured per member in each experiment's Members tab.
     </p>
 
     <div class="flex flex-col gap-4">
@@ -303,6 +324,36 @@
           Save
         </button>
       </div>
+    </div>
+  </div>
+</div>
+
+<div class="card bg-base-200 mt-4">
+  <div class="card-body">
+    <h2 class="card-title text-lg">Telegram alerts</h2>
+    <p class="text-sm text-base-content/60 mb-2">
+      Bot used by the DAQ to post experiment alerts to a Telegram group. Create the bot with
+      <code>@BotFather</code>, add it to the group, then set the group's chat ID on each experiment
+      (Experiments → experiment → Members tab) — owners, editors, and admins can change it there.
+    </p>
+
+    <div class="flex flex-col gap-4">
+      <label class="form-control flex flex-col">
+        <span class="label-text">Bot token</span>
+        <input
+          type="password"
+          class="input input-bordered font-mono"
+          placeholder={telegram.bot_token_set ? 'Stored — leave blank to keep' : 'Paste token from @BotFather'}
+          bind:value={telegram.bot_token}
+        />
+      </label>
+      <button class="btn btn-primary self-end" onclick={saveTelegram} disabled={savingTelegram || loading}>
+        {#if savingTelegram}
+          <span class="loading loading-spinner loading-sm"></span>
+        {/if}
+        <Save class="size-4" />
+        Save
+      </button>
     </div>
   </div>
 </div>

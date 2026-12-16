@@ -75,10 +75,10 @@ async def test_notification_rate_limiting_and_transports():
     import uuid as uuid_mod
 
     user_id = uuid_mod.uuid4()
-    members = [SimpleNamespace(user_id=user_id, notify_email=True, webhook_url="https://hooks.example/x", role="owner")]
+    members = [SimpleNamespace(user_id=user_id, notify_email=True, role="owner")]
     users = {str(user_id): SimpleNamespace(email="op@example.com")}
     session = _NotifySession(members, users)
-    emails, hooks = [], []
+    emails = []
     clock = {"t": 0.0}
     service = NotificationService(
         smtp_host="smtp.example",
@@ -87,7 +87,6 @@ async def test_notification_rate_limiting_and_transports():
         session_factory=lambda: session,
         monotonic_fn=lambda: clock["t"],
         send_email_fn=lambda to, subj, body, frm: emails.append((to, subj)),
-        post_webhook_fn=lambda url, payload: hooks.append((url, payload)),
     )
 
     assert await service.notify(1, CRITICAL, "Trip", "bad") is True
@@ -98,7 +97,6 @@ async def test_notification_rate_limiting_and_transports():
     assert await service.notify(1, WARNING, "Stale sensor", "z") is True
 
     assert [e[0] for e in emails] == ["op@example.com"] * 4
-    assert len(hooks) == 4
 
 
 @pytest.mark.asyncio
@@ -114,12 +112,18 @@ async def test_notification_settings_from_db():
             return False
 
         def get(self, model, ident):
-            if ident != "notifications" or self.value is None:
+            if self.value is None:
                 return None
-            return SimpleNamespace(value=self.value)
+            if ident == "notifications":
+                return SimpleNamespace(value=self.value)
+            if ident == "telegram":
+                return SimpleNamespace(value={"bot_token": "123:ABC"})
+            if ident == 9:
+                return SimpleNamespace(telegram_chat_id="-100999")
+            return None
 
         def exec(self, statement):
-            member = SimpleNamespace(user_id="x", notify_email=False, webhook_url="https://hooks.example/member", role="owner")
+            member = SimpleNamespace(user_id="x", notify_email=False, role="owner")
             return SimpleNamespace(all=lambda: [member])
 
     hooks = []
@@ -136,54 +140,63 @@ async def test_notification_settings_from_db():
         smtp_from=None,
         session_factory=lambda: _SettingsSession(settings),
         send_email_fn=lambda *a: None,
-        post_webhook_fn=lambda url, payload: hooks.append(url),
+        post_telegram_fn=lambda url, payload: hooks.append((url, payload)),
     )
     assert await service.notify(9, CRITICAL, "Trip", "bad") is True
     assert service.smtp_host == "db.example"
     assert service.smtp_port == 2525
     assert service.smtp_from == "alerts@example.com"
     assert service.use_tls is False
-    assert hooks == ["https://hooks.example/member"]
-    assert not hasattr(service, "default_webhook_url")
+    assert service.telegram_bot_token == "123:ABC"
+    assert hooks == [("https://api.telegram.org/bot123:ABC/sendMessage", {"chat_id": "-100999", "text": "Trip\nbad"})]
 
     # No stored row -> env/constructor values remain in force.
     fallback = NotificationService(
         smtp_host="env.example",
         session_factory=lambda: _SettingsSession(None),
         send_email_fn=lambda *a: None,
-        post_webhook_fn=lambda url, payload: None,
+        post_telegram_fn=lambda url, payload: None,
     )
     await fallback.notify(9, CRITICAL, "Trip", "bad")
     assert fallback.smtp_host == "env.example"
+    assert fallback.telegram_bot_token is None
 
 
 def test_daq_notification_test_endpoint(monkeypatch):
     from daq.api import experiments as api_experiments
 
-    emails, hooks = [], []
+    emails, telegrams = [], []
 
     class FakeNotifier:
         def __init__(self, session_factory=None):
             self.smtp_host = "smtp.example"
             self.smtp_from = "daq@example.com"
+            self.telegram_bot_token = "123:ABC"
             self._send_email_fn = lambda to, subj, body, frm: emails.append((to, frm))
-            self._post_webhook_fn = lambda url, payload: hooks.append((url, payload["category"]))
 
         def _apply_db_settings(self):
             pass
+
+        def _experiment_chat_id(self, experiment_id):
+            return "-100999" if experiment_id == 9 else None
+
+        async def _send_telegram(self, chat_id, subject, message):
+            telegrams.append((chat_id, subject))
+            return True
 
     monkeypatch.setattr(api_experiments, "NotificationService", FakeNotifier)
     app = FastAPI()
     app.include_router(api_experiments.router, prefix="/daq")
     client = TestClient(app, raise_server_exceptions=False)
 
-    resp = client.post("/daq/experiments/notifications/test", json={"email": "op@example.com", "webhook_url": "https://hooks.example/x"})
+    resp = client.post("/daq/experiments/notifications/test", json={"email": "op@example.com", "telegram": True, "experiment_id": 9})
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"email_sent": True, "webhook_sent": True}
+    assert resp.json() == {"email_sent": True, "telegram_sent": True}
     assert emails == [("op@example.com", "daq@example.com")]
-    assert hooks == [("https://hooks.example/x", "info")]
+    assert telegrams == [("-100999", "LFNP DAQ test notification")]
 
     assert client.post("/daq/experiments/notifications/test", json={}).status_code == 422
+    assert client.post("/daq/experiments/notifications/test", json={"telegram": True, "experiment_id": 5}).status_code == 422
 
 
 # ── db_log ────────────────────────────────────────────────────────

@@ -14,7 +14,7 @@ router = APIRouter(
 )
 
 # Settings that must never be exposed by the unauthenticated generic GET.
-_PRIVATE_KEYS = {"notifications"}
+_PRIVATE_KEYS = {"notifications", "telegram"}
 
 
 def _store(session, key: str, value: Any) -> None:
@@ -44,7 +44,6 @@ def get_settings(
 def get_notification_settings(session: SessionDep):
     setting = session.get(AppSetting, "notifications")
     value = dict(setting.value or {}) if setting else {}
-    value.pop("default_webhook_url", None)  # webhook config lives in the experiment Members tab
     # Never return the SMTP password; the UI only needs to know one is stored.
     value["smtp_password_set"] = bool(value.pop("smtp_password", None))
     return value
@@ -59,7 +58,6 @@ def put_notification_settings(session: SessionDep, value: dict = Body(...)):
     if value.get("smtp_password"):
         stored["smtp_password"] = str(value["smtp_password"])
     # Fields the operator clears must actually be cleared.
-    stored.pop("default_webhook_url", None)
     for field in ("smtp_host", "smtp_user", "smtp_from"):
         if field in value:
             stored[field] = str(value[field] or "").strip() or None
@@ -82,10 +80,32 @@ async def test_notification_settings(value: dict = Body(...)):
     from .experiments import _daq_request
 
     email = str(value.get("email") or "").strip() or None
-    webhook_url = str(value.get("webhook_url") or "").strip() or None
-    if not email and not webhook_url:
-        raise HTTPException(status_code=422, detail="Provide an email or webhook_url to test")
-    return await _daq_request("POST", "/notifications/test", {"email": email, "webhook_url": webhook_url}, timeout=20.0)
+    if not email:
+        raise HTTPException(status_code=422, detail="Provide an email to test")
+    return await _daq_request("POST", "/notifications/test", {"email": email}, timeout=20.0)
+
+
+@router.get("/telegram", dependencies=[Depends(get_current_active_superuser)])
+def get_telegram_settings(session: SessionDep):
+    setting = session.get(AppSetting, "telegram")
+    value = dict(setting.value or {}) if setting else {}
+    # Never return the bot token; the UI only needs to know one is stored.
+    value["bot_token_set"] = bool(value.pop("bot_token", None))
+    return value
+
+
+@router.put("/telegram", dependencies=[Depends(get_current_active_superuser)])
+def put_telegram_settings(session: SessionDep, value: dict = Body(...)):
+    existing = session.get(AppSetting, "telegram")
+    stored = dict(existing.value or {}) if existing else {}
+
+    # A blank token means "keep the stored one"; only a non-empty value replaces it.
+    if value.get("bot_token"):
+        stored["bot_token"] = str(value["bot_token"]).strip()
+
+    _store(session, "telegram", stored)
+    session.commit()
+    return get_telegram_settings(session)
 
 
 @router.put("/{key}", dependencies=[Depends(get_current_active_superuser)])

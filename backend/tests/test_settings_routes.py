@@ -49,7 +49,6 @@ def test_notification_settings_password_roundtrip_and_redaction():
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert "smtp_password" not in body
-    assert "default_webhook_url" not in body
     assert body["smtp_password_set"] is True
     assert body["smtp_port"] == 2525
     assert body["smtp_from"] is None  # cleared -> falls back to SMTP user in DAQ
@@ -89,12 +88,30 @@ def test_notification_test_proxy(monkeypatch):
 
     async def fake_daq_request(method, path, payload=None, timeout=15.0):
         calls.append((method, path, payload))
-        return {"email_sent": True, "webhook_sent": False}
+        return {"email_sent": True, "telegram_sent": False}
 
     monkeypatch.setattr(exp_routes, "_daq_request", fake_daq_request)
 
     resp = client.post("/settings/notifications/test", json={"email": " op@example.com "})
     assert resp.status_code == 200, resp.text
     assert resp.json()["email_sent"] is True
-    assert calls == [("POST", "/notifications/test", {"email": "op@example.com", "webhook_url": None})]
+    assert calls == [("POST", "/notifications/test", {"email": "op@example.com"})]
     assert client.post("/settings/notifications/test", json={}).status_code == 422
+
+
+def test_telegram_settings_token_roundtrip_and_redaction():
+    client, session = _make_client()
+
+    resp = client.put("/settings/telegram", json={"bot_token": "123:ABC"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "bot_token" not in body
+    assert body["bot_token_set"] is True
+
+    # Blank token keeps the stored one.
+    assert client.put("/settings/telegram", json={"bot_token": ""}).status_code == 200
+    assert session.get(AppSetting, "telegram").value["bot_token"] == "123:ABC"
+
+    # Hidden from the generic (unauthenticated) settings GET.
+    assert "telegram" not in client.get("/settings").json()
+    assert client.get("/settings", params={"key": "telegram"}).status_code == 403

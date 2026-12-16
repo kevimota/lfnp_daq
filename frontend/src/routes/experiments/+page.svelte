@@ -18,7 +18,7 @@
 	let loading = $state(true);
 	let showNewModal = $state(false);
 	let creating = $state(false);
-	let newExperiment = $state({ name: '', description: '' });
+	let newExperiment = $state({ name: '', description: '', telegram_chat_id: '' });
 
 	function statusBadge(status: string | undefined) {
 		const map: Record<string, string> = {
@@ -59,10 +59,14 @@
 		if (!newExperiment.name.trim()) return;
 		creating = true;
 		try {
-			const { data } = await api.post('/experiments', newExperiment);
+			const { data } = await api.post('/experiments', {
+				name: newExperiment.name,
+				description: newExperiment.description,
+				telegram_chat_id: newExperiment.telegram_chat_id.trim() || null
+			});
 			toast.success('Experiment created');
 			showNewModal = false;
-			newExperiment = { name: '', description: '' };
+			newExperiment = { name: '', description: '', telegram_chat_id: '' };
 			await goto(`/experiments/${data.id}`);
 		} catch (err) {
 			toast.error(formatApiError(err, 'Failed to create experiment'));
@@ -124,6 +128,11 @@
 				<label class="form-control">
 					<span class="label-text mb-1">Description</span>
 					<textarea class="textarea textarea-bordered w-full" bind:value={newExperiment.description}></textarea>
+				</label>
+				<label class="form-control">
+					<span class="label-text mb-1">Telegram chat ID (optional)</span>
+					<input class="input input-bordered w-full font-mono" bind:value={newExperiment.telegram_chat_id} placeholder="-1001234567890" />
+					<span class="text-xs text-base-content/60 mt-1">Group that receives this experiment's alerts. The bot token is set by an admin in Settings.</span>
 				</label>
 			</div>
 			<div class="modal-action">

@@ -4,10 +4,10 @@ CRITICAL events (HV trip, DAQ restart during a run, disk <2%) always deliver.
 WARNING/INFO are rate-limited per experiment (default 1 per 5 minutes;
 subsequent events in the window are coalesced away — shortcut: upgrade to a
 digest queue when operators miss detail). Transports: stdlib ``smtplib`` for
-email and ``httpx`` webhooks (Telegram/Slack/Discord). Transport settings come
-from the admin Settings page (``app_settings.notifications``), falling back to
-``SMTP_*`` env vars when that row does not exist yet. Webhooks are per-member
-(``experiment_member.webhook_url``, set in the experiment Members tab).
+email and the Telegram Bot API (admin-configured bot token in
+``app_settings.telegram`` + per-experiment ``telegram_chat_id``; ``SMTP_*`` /
+``TELEGRAM_BOT_TOKEN`` env vars are the fallback). Email recipients are the
+experiment members with ``notify_email`` enabled.
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ def classify_event(event_type: str, payload: Optional[dict] = None) -> Optional[
 
 
 class NotificationService:
-    """Send rate-limited email/webhook notifications to experiment members."""
+    """Send rate-limited email and Telegram notifications for an experiment."""
 
     def __init__(
         self,
@@ -63,11 +63,12 @@ class NotificationService:
         smtp_password: Optional[str] = None,
         smtp_from: Optional[str] = None,
         use_tls: bool = True,
+        telegram_bot_token: Optional[str] = None,
         rate_limit_seconds: float = 300.0,
         session_factory: Any = None,
         monotonic_fn: Callable[[], float] = time.monotonic,
         send_email_fn: Optional[Callable[[str, str, str, str], Any]] = None,
-        post_webhook_fn: Optional[Callable[[str, dict], Any]] = None,
+        post_telegram_fn: Optional[Callable[[str, dict], Any]] = None,
     ):
         self.smtp_host = smtp_host if smtp_host is not None else os.getenv("SMTP_HOST") or None
         self.smtp_port = int(smtp_port or os.getenv("SMTP_PORT") or 587)
@@ -75,18 +76,20 @@ class NotificationService:
         self.smtp_password = smtp_password if smtp_password is not None else os.getenv("SMTP_PASSWORD") or None
         self.smtp_from = smtp_from or os.getenv("SMTP_FROM") or self.smtp_user
         self.use_tls = use_tls
+        self.telegram_bot_token = telegram_bot_token if telegram_bot_token is not None else os.getenv("TELEGRAM_BOT_TOKEN") or None
         self.rate_limit_seconds = float(rate_limit_seconds)
         self._session_factory = session_factory
         self._monotonic = monotonic_fn
         self._send_email_fn = send_email_fn or self._smtp_send
-        self._post_webhook_fn = post_webhook_fn or self._httpx_post
+        self._post_telegram_fn = post_telegram_fn or self._httpx_post
         self._last_sent: dict[tuple[int, str], float] = {}
 
     def _apply_db_settings(self) -> None:
-        """Admin-configured transport settings (``app_settings.notifications``) win over env.
+        """Admin-configured transport settings win over env.
 
-        The env vars below remain the fallback for deployments that never opened
-        the admin settings page.
+        SMTP comes from ``app_settings.notifications``, the Telegram bot token
+        from ``app_settings.telegram``. Env vars remain the fallback for
+        deployments that never opened the admin settings pages.
         """
         try:
             from ..core.db import AppSetting, get_session
@@ -94,21 +97,35 @@ class NotificationService:
             factory = self._session_factory or get_session
             with factory() as session:
                 setting = session.get(AppSetting, "notifications")
+                telegram = session.get(AppSetting, "telegram")
         except Exception as exc:
             _LOG.debug("Could not load notification settings: %s", exc)
             return
-        if setting is None:
-            return
-        value = setting.value or {}
-        self.smtp_host = value.get("smtp_host") or None
+        if setting is not None:
+            value = setting.value or {}
+            self.smtp_host = value.get("smtp_host") or None
+            try:
+                self.smtp_port = int(value.get("smtp_port") or 587)
+            except (TypeError, ValueError):
+                self.smtp_port = 587
+            self.smtp_user = value.get("smtp_user") or None
+            self.smtp_password = value.get("smtp_password") or None
+            self.smtp_from = value.get("smtp_from") or self.smtp_user
+            self.use_tls = bool(value.get("use_tls", True))
+        if telegram is not None:
+            self.telegram_bot_token = (telegram.value or {}).get("bot_token") or None
+
+    def _experiment_chat_id(self, experiment_id: int) -> Optional[str]:
         try:
-            self.smtp_port = int(value.get("smtp_port") or 587)
-        except (TypeError, ValueError):
-            self.smtp_port = 587
-        self.smtp_user = value.get("smtp_user") or None
-        self.smtp_password = value.get("smtp_password") or None
-        self.smtp_from = value.get("smtp_from") or self.smtp_user
-        self.use_tls = bool(value.get("use_tls", True))
+            from ..core.db import Experiment, get_session
+
+            factory = self._session_factory or get_session
+            with factory() as session:
+                experiment = session.get(Experiment, int(experiment_id))
+            return getattr(experiment, "telegram_chat_id", None) or None
+        except Exception as exc:
+            _LOG.debug("Could not load Telegram chat ID for experiment %s: %s", experiment_id, exc)
+            return None
 
     # -- recipients --------------------------------------------------
 
@@ -129,9 +146,7 @@ class NotificationService:
                     if member.notify_email:
                         user = session.get(User, member.user_id)
                         email = getattr(user, "email", None) if user else None
-                    recipients.append(
-                        {"email": email, "webhook_url": member.webhook_url, "role": member.role}
-                    )
+                    recipients.append({"email": email, "role": member.role})
             return recipients
         except Exception as exc:
             _LOG.warning("Failed to load notification recipients for experiment %s: %s", experiment_id, exc)
@@ -160,13 +175,17 @@ class NotificationService:
         async with httpx.AsyncClient(timeout=10, verify=False) as client:
             await client.post(url, json=payload)
 
-    async def _send_webhook(self, url: str, payload: dict) -> None:
+    async def _send_telegram(self, chat_id: str, subject: str, message: str) -> bool:
+        url = f"https://api.telegram.org/bot{self.telegram_bot_token}/sendMessage"
+        payload = {"chat_id": chat_id, "text": f"{subject}\n{message}"}
         try:
-            result = self._post_webhook_fn(url, payload)
+            result = self._post_telegram_fn(url, payload)
             if inspect.isawaitable(result):
                 await result
+            return True
         except Exception as exc:
-            _LOG.warning("Failed to send notification webhook: %s", exc)
+            _LOG.warning("Failed to send Telegram notification: %s", exc)
+            return False
 
     # -- main entry point --------------------------------------------
 
@@ -184,7 +203,6 @@ class NotificationService:
                 return False
             self._last_sent[key] = now
 
-        payload = {"text": f"{subject}\n{message}", "subject": subject, "message": message, "category": category}
         recipients = self._recipients(experiment_id)
         sent = False
         for recipient in recipients:
@@ -197,10 +215,9 @@ class NotificationService:
                     sent = True
                 except Exception as exc:
                     _LOG.warning("Failed to send notification email to %s: %s", email, exc)
-            webhook = recipient.get("webhook_url")
-            if webhook:
-                await self._send_webhook(webhook, payload)
-                sent = True
+        chat_id = self._experiment_chat_id(experiment_id)
+        if self.telegram_bot_token and chat_id:
+            sent = await self._send_telegram(chat_id, subject, message) or sent
         return sent
 
     async def notify_event(self, experiment_id: int, event_type: str, subject: str, message: str, payload: Optional[dict] = None) -> bool:

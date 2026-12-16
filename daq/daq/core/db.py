@@ -127,6 +127,7 @@ class Experiment(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str = Field(default="", index=True)
     description: str = Field(default="")
+    telegram_chat_id: Optional[str] = None
     active_definition_version_id: Optional[int] = None
     deleted_at: Optional[datetime] = Field(default=None, sa_type=DateTime(timezone=True))
     created_at: datetime = _ts_field()
@@ -142,7 +143,6 @@ class ExperimentMember(SQLModel, table=True):
     user_id: uuid.UUID = Field(default=None, sa_column=Column(PG_UUID(as_uuid=True), nullable=False))
     role: str = Field(default="operator")
     notify_email: bool = Field(default=True)
-    webhook_url: Optional[str] = None
     created_at: datetime = _ts_field()
 
 

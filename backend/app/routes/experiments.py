@@ -11,7 +11,7 @@ from typing import Any, Optional
 import httpx
 import jwt
 import websockets
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, WebSocket
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
@@ -36,6 +36,7 @@ from ..models.experiment import (
     ScheduleCreate,
     ScheduleUpdate,
     TaskRun,
+    TelegramChatUpdate,
     WorkflowDefinition,
     WorkflowRun,
     WorkflowCreate,
@@ -249,7 +250,11 @@ def list_experiments(session: SessionDep, current_user: CurrentUser):
 
 @router.post("", status_code=201, response_model=Experiment)
 def create_experiment(req: ExperimentCreate, session: SessionDep, current_user: CurrentUser):
-    exp = Experiment(name=req.name, description=req.description)
+    exp = Experiment(
+        name=req.name,
+        description=req.description,
+        telegram_chat_id=(req.telegram_chat_id or "").strip() or None,
+    )
     session.add(exp)
     try:
         session.commit()
@@ -338,7 +343,7 @@ def add_member(experiment_id: int, req: MemberCreate, session: SessionDep, curre
         raise HTTPException(status_code=409, detail="User is already a member")
     member = ExperimentMember(
         experiment_id=experiment_id, user_id=req.user_id, role=req.role,
-        notify_email=req.notify_email, webhook_url=req.webhook_url,
+        notify_email=req.notify_email,
     )
     session.add(member)
     session.commit()
@@ -360,24 +365,28 @@ def update_member(experiment_id: int, user_id: uuid.UUID, req: MemberUpdate, ses
         member.role = req.role
     if req.notify_email is not None:
         member.notify_email = req.notify_email
-    if "webhook_url" in req.model_fields_set:
-        member.webhook_url = req.webhook_url or None
     session.add(member)
     session.commit()
     session.refresh(member)
     return _member_payload(session, member)
 
 
-@router.post("/{experiment_id}/members/{user_id}/webhook/test")
-async def test_member_webhook(experiment_id: int, user_id: uuid.UUID, session: SessionDep, current_user: CurrentUser, req: MemberUpdate = Body(default=None)):
-    _require_experiment(session, experiment_id, current_user, roles=OWNER)
-    member = _membership(session, experiment_id, user_id)
-    if not member:
-        raise HTTPException(status_code=404, detail="Member not found")
-    url = ((req.webhook_url if req else None) or member.webhook_url or "").strip()
-    if not url:
-        raise HTTPException(status_code=422, detail="Set a webhook URL first")
-    return await _daq_request("POST", "/notifications/test", {"webhook_url": url}, timeout=20.0)
+@router.put("/{experiment_id}/telegram-chat")
+def update_telegram_chat(experiment_id: int, req: TelegramChatUpdate, session: SessionDep, current_user: CurrentUser):
+    """Telegram group for this experiment's alerts. Owner/editor/superuser (EDITOR_PLUS)."""
+    exp = _require_experiment(session, experiment_id, current_user, roles=EDITOR_PLUS)
+    exp.telegram_chat_id = (req.chat_id or "").strip() or None
+    exp.updated_at = datetime.now(UTC)
+    session.add(exp)
+    session.commit()
+    session.refresh(exp)
+    return _dump(exp)
+
+
+@router.post("/{experiment_id}/telegram/test")
+async def test_telegram(experiment_id: int, session: SessionDep, current_user: CurrentUser):
+    _require_experiment(session, experiment_id, current_user, roles=EDITOR_PLUS)
+    return await _daq_request("POST", "/notifications/test", {"telegram": True, "experiment_id": experiment_id}, timeout=20.0)
 
 
 @router.delete("/{experiment_id}/members/{user_id}")

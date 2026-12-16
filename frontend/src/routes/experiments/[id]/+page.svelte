@@ -8,6 +8,7 @@
 	import { formatApiError } from '$lib/apiError';
 	import DefinitionEditor from '$lib/components/experiments/DefinitionEditor.svelte';
 	import ResultChart from '$lib/components/experiments/ResultChart.svelte';
+	import { userInfo } from '$lib/auth';
 
 	const experimentId = $derived(Number(page.params.id));
 	type Tab = 'dashboard' | 'definition' | 'workflows' | 'calibrations' | 'members';
@@ -64,6 +65,7 @@
 		try {
 			const { data } = await api.get(`/experiments/${experimentId}`);
 			exp = data;
+			telegramChatId = data.telegram_chat_id ?? '';
 		} catch (err) {
 			toast.error(formatApiError(err, 'Failed to load experiment'));
 		}
@@ -388,13 +390,46 @@
 	}
 
 	// ── Members ───────────────────────────────────────────────────
-	let memberForm = $state({ user_id: '', role: 'operator', notify_email: true, webhook_url: '' });
+	let memberForm = $state({ user_id: '', role: 'operator', notify_email: true });
 	let memberCandidates: any[] = $state([]);
+
+	// ── Telegram (experiment-level group) ─────────────────────────
+	let telegramChatId = $state('');
+	let savingTelegramChat = $state(false);
+	let sendingTelegramTest = $state(false);
+	const canEditTelegram = $derived(
+		!!$userInfo?.is_superuser ||
+			['owner', 'editor'].includes(members.find((m: any) => m.user_id === $userInfo?.id)?.role ?? '')
+	);
+
+	async function saveTelegramChat() {
+		savingTelegramChat = true;
+		try {
+			await api.put(`/experiments/${experimentId}/telegram-chat`, { chat_id: telegramChatId.trim() || null });
+			toast.success('Telegram chat saved');
+			await fetchExperiment();
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to save Telegram chat'));
+		} finally {
+			savingTelegramChat = false;
+		}
+	}
+
+	async function sendTelegramTest() {
+		sendingTelegramTest = true;
+		try {
+			await api.post(`/experiments/${experimentId}/telegram/test`);
+			toast.success('Test Telegram message sent');
+		} catch (err) {
+			toast.error(formatApiError(err, 'Failed to send test Telegram message'));
+		} finally {
+			sendingTelegramTest = false;
+		}
+	}
 
 	async function fetchMembers() {
 		try {
-			const { data } = await api.get(`/experiments/${experimentId}/members`);
-			members = data.map((m: any) => ({ ...m, webhook_url: m.webhook_url ?? '' }));
+			members = (await api.get(`/experiments/${experimentId}/members`)).data;
 		} catch {}
 	}
 
@@ -415,11 +450,10 @@
 			await api.post(`/experiments/${experimentId}/members`, {
 				user_id: memberForm.user_id,
 				role: memberForm.role,
-				notify_email: memberForm.notify_email,
-				webhook_url: memberForm.webhook_url || null
+				notify_email: memberForm.notify_email
 			});
 			toast.success('Member added');
-			memberForm = { user_id: '', role: 'operator', notify_email: true, webhook_url: '' };
+			memberForm = { user_id: '', role: 'operator', notify_email: true };
 			await Promise.all([fetchMembers(), fetchMemberCandidates()]);
 		} catch (err) {
 			toast.error(formatApiError(err, 'Failed to add member'));
@@ -432,28 +466,6 @@
 			await Promise.all([fetchMembers(), fetchMemberCandidates()]);
 		} catch (err) {
 			toast.error(formatApiError(err, 'Failed to update member'));
-		}
-	}
-
-	async function updateMemberWebhook(userId: string, webhookUrl: string) {
-		try {
-			await api.put(`/experiments/${experimentId}/members/${userId}`, { webhook_url: webhookUrl.trim() || null });
-			toast.success('Webhook updated');
-			await fetchMembers();
-		} catch (err) {
-			toast.error(formatApiError(err, 'Failed to update webhook'));
-			await fetchMembers();
-		}
-	}
-
-	async function testMemberWebhook(member: any) {
-		try {
-			await api.post(`/experiments/${experimentId}/members/${member.user_id}/webhook/test`, {
-				webhook_url: (member.webhook_url ?? '').trim()
-			});
-			toast.success(`Test webhook sent for ${memberLabel(member)}`);
-		} catch (err) {
-			toast.error(formatApiError(err, 'Failed to send test webhook'));
 		}
 	}
 
@@ -855,9 +867,29 @@
 
 		{:else if tab === 'members'}
 			<div class="flex flex-col gap-4">
+				<div class="card bg-base-200">
+					<div class="card-body gap-2">
+						<h3 class="font-semibold">Telegram alerts</h3>
+						<p class="text-sm text-base-content/60">Experiment alerts go to this Telegram group (bot token is set by an admin in Settings). Owners, editors, and admins can change it.</p>
+						<div class="flex flex-wrap items-end gap-2">
+							<label class="form-control flex flex-col grow">
+								<span class="label-text">Telegram chat ID</span>
+								<input class="input input-bordered font-mono" placeholder="-1001234567890" bind:value={telegramChatId} disabled={!canEditTelegram} />
+							</label>
+							<button class="btn btn-outline" onclick={sendTelegramTest} disabled={!canEditTelegram || sendingTelegramTest || !telegramChatId.trim()}>
+								{#if sendingTelegramTest}<span class="loading loading-spinner loading-sm"></span>{/if}
+								Send test Telegram
+							</button>
+							<button class="btn btn-primary" onclick={saveTelegramChat} disabled={!canEditTelegram || savingTelegramChat}>
+								{#if savingTelegramChat}<span class="loading loading-spinner loading-sm"></span>{/if}
+								Save chat ID
+							</button>
+						</div>
+					</div>
+				</div>
 				<div class="overflow-x-auto rounded-box border border-base-300 bg-base-100">
 					<table class="table-zebra table w-full">
-						<thead><tr><th>User</th><th>Role</th><th>Notify email</th><th>Webhook</th><th></th></tr></thead>
+						<thead><tr><th>User</th><th>Role</th><th>Notify email</th><th></th></tr></thead>
 						<tbody>
 							{#each members as member (member.user_id)}
 								<tr>
@@ -874,27 +906,10 @@
 										</select>
 									</td>
 									<td>{member.notify_email ? '✓' : '—'}</td>
-									<td>
-										<div class="flex items-center gap-1">
-											<input
-												class="input input-bordered input-xs w-48 font-mono"
-												placeholder="Webhook URL (optional)"
-												bind:value={member.webhook_url}
-												onchange={(e) => updateMemberWebhook(member.user_id, (e.target as HTMLInputElement).value)}
-											/>
-											<button
-												class="btn btn-xs btn-outline"
-												disabled={!member.webhook_url?.trim()}
-												onclick={() => testMemberWebhook(member)}
-											>
-												Test
-											</button>
-										</div>
-									</td>
 									<td><button class="btn btn-xs btn-ghost text-error" onclick={() => removeMember(member.user_id)}><Trash2 size={12} /></button></td>
 								</tr>
 							{:else}
-								<tr><td colspan="5" class="opacity-60">No members loaded.</td></tr>
+								<tr><td colspan="4" class="opacity-60">No members loaded.</td></tr>
 							{/each}
 						</tbody>
 					</table>
@@ -902,7 +917,7 @@
 				<div class="card bg-base-200">
 					<div class="card-body gap-2">
 						<h3 class="font-semibold">Add member</h3>
-						<div class="grid gap-2 md:grid-cols-4">
+						<div class="grid gap-2 md:grid-cols-3">
 							{#if memberCandidates.length}
 								<select class="select select-bordered" bind:value={memberForm.user_id}>
 									<option value="" disabled>Select user…</option>
@@ -918,7 +933,6 @@
 								<option value="operator">operator</option>
 							</select>
 							<label class="label cursor-pointer justify-start gap-2"><input type="checkbox" class="toggle toggle-sm" bind:checked={memberForm.notify_email} /> Notify email</label>
-							<input class="input input-bordered font-mono text-xs" placeholder="Webhook URL (optional)" bind:value={memberForm.webhook_url} />
 						</div>
 						<button class="btn btn-primary btn-sm" onclick={addMember}><Plus size={14} /> Add member</button>
 					</div>
