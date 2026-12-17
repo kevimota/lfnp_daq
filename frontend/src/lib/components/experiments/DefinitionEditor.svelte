@@ -72,6 +72,134 @@
 
 	const VME_TYPES = new Set(['VMEBase', 'V965', 'V1190', 'V1290']);
 
+	interface Param {
+		name: string;
+		type: string;
+		def?: string;
+		detail: string;
+	}
+
+	const P = (name: string, type: string, detail: string, def?: string): Param => ({
+		name,
+		type,
+		detail,
+		def
+	});
+
+	const V1190_PARAMS: Param[] = [
+		P('name', 'str', 'module name'),
+		P('base_address', 'int', 'VME base address'),
+		P('n_channels', 'int', 'number of channels (32 or 64)', '32'),
+		P('resolution_ps', 'int', 'time resolution: 25, 100, 200, 800', '100'),
+		P('edge_mode', 'str', 'pair, trailing, leading, both', '"leading"'),
+		P('trigger_matching', 'bool', 'trigger matching mode', 'True'),
+		P('window_width_ns', 'float', 'trigger window width'),
+		P('window_offset_ns', 'float', 'trigger window offset'),
+		P('extra_search_ns', 'float', 'extra search window'),
+		P('reject_margin_ns', 'float', 'reject margin'),
+		P('subtract_trigger_time', 'bool', 'subtract trigger time', 'False'),
+		P('dead_time_ns', 'int', 'dead time: 5, 10, 30, 100'),
+		P('tdc_header_trailer', 'bool', 'header/trailer', 'True'),
+		P('error_mark', 'bool', 'error marking', 'True'),
+		P('error_bypass', 'bool', 'error bypass', 'False'),
+		P('error_types', 'int', 'error types to mark'),
+		P('max_hits_per_event', 'int', 'max hits per event'),
+		P('fifo_size', 'int', 'FIFO size setting'),
+		P('channel_enable_mask', 'int', 'channel enable bitmask'),
+		P('enabled_channels', 'List[int]', 'enabled channel indices'),
+		P('global_offset', 'tuple', '(coarse, fine) offset'),
+		P('channel_adjust', 'Dict[int, int]', 'per-channel adjustment'),
+		P('rc_adjust', 'Dict[int, int]', 'RC adjust (V1290 only)'),
+		P('geo', 'int', 'geographic address 0-31'),
+		P('interrupt_level', 'int', 'interrupt level 0-7'),
+		P('interrupt_vector', 'int', 'interrupt vector'),
+		P('almost_full', 'int', 'almost full watermark'),
+		P('blt_event_number', 'int', 'BLT event number'),
+		P('out_prog', 'int', 'output program setting'),
+		P('control', 'Dict[str, bool]', 'control register settings'),
+		P('pair_leading_resolution_ps', 'int', 'pair leading edge resolution'),
+		P('pair_width_resolution_ps', 'int', 'pair width resolution')
+	];
+
+	const CONSTRUCTOR_PARAMS: Record<string, Param[]> = {
+		Experiment: [
+			P('name', 'str', 'experiment name'),
+			P('description', 'str', 'optional description', '""')
+		],
+		DetectorRef: [
+			P('name', 'str', 'detector name in the database'),
+			P('working_values', 'Dict[str, float]', 'per-channel voltage override'),
+			P('correction', 'EnvCorrection', 'environmental correction model')
+		],
+		EnvCorrection: [
+			P('sensor', 'str', 'sensor name in sensor_data'),
+			P('params', 'Dict[str, str]', 'formula variable -> sensor attribute'),
+			P('formula', 'str', 'safe arithmetic HV formula'),
+			P('constants', 'Dict[str, float]', 'fixed formula constants'),
+			P('deadband_v', 'float', 'minimum change to adjust', '1.0'),
+			P('max_step_v', 'float', 'max change per evaluation', '5.0'),
+			P('max_deviation_v', 'float', 'max deviation from V0', '50.0'),
+			P('max_sensor_age_seconds', 'float', 'max sensor reading age', '300.0'),
+			P('interval_seconds', 'float', 'min time between corrections', '60.0'),
+			P('reference_conditions', 'Dict[str, float]', 'reference conditions metadata')
+		],
+		V965: [
+			P('name', 'str', 'module name'),
+			P('base_address', 'int', 'VME base address'),
+			P('n_channels', 'int', 'channels: 16 or 8 (V965A)', '16'),
+			P('iped', 'int', 'pedestal current 0-255'),
+			P('threshold', 'int', 'channel threshold 0-255'),
+			P('fast_clear_us', 'float', 'fast clear window 7-38.5 us'),
+			P('zero_suppression', 'bool', 'zero suppression', 'True'),
+			P('overflow_suppression', 'bool', 'overflow suppression', 'True'),
+			P('sliding_scale', 'bool', 'sliding scale correction', 'True'),
+			P('slide_sub', 'bool', 'slide sub mode', 'False'),
+			P('threshold_step', 'int', 'threshold step: 2 or 16', '16'),
+			P('empty_enable', 'bool', 'empty event readout', 'False'),
+			P('auto_incr', 'bool', 'auto increment', 'True'),
+			P('all_triggers', 'bool', 'all triggers', 'True'),
+			P('offline', 'bool', 'offline mode', 'False'),
+			P('test_acq', 'bool', 'test acquisition mode', 'False'),
+			P('slide_constant', 'int', 'slide constant value'),
+			P('geo', 'int', 'geographic address 0-31'),
+			P('crate_number', 'int', 'crate number'),
+			P('event_trigger', 'int', 'event trigger setting'),
+			P('interrupt_level', 'int', 'interrupt level 0-7'),
+			P('interrupt_vector', 'int', 'interrupt vector'),
+			P('block_transfer', 'Dict[str, bool]', 'block transfer settings'),
+			P('channels', 'List[Dict[str, Any]]', 'per-channel configuration')
+		],
+		V1190: V1190_PARAMS,
+		V1290: V1190_PARAMS,
+		V1718Crate: [
+			P('link', 'int', 'USB link number 0-19', '0'),
+			P('name', 'str', 'crate name (default Crate_{link})')
+		],
+		ReadoutGroup: [
+			P('modules', 'List[VMEBase | Digitizer]', 'modules in this group'),
+			P('trigger_source', 'DetectorRef', 'optional detector trigger source'),
+			P('use_blt', 'bool', 'use block transfer', 'True'),
+			P('max_events', 'int', 'max events before stopping')
+		],
+		ScalerReadout: [
+			P('name', 'str', 'scaler name'),
+			P('interval_seconds', 'float', 'readout interval', '10.0'),
+			P('channels', 'List[int]', 'channel indices (default all)')
+		],
+		Digitizer: [
+			P('name', 'str', 'digitizer name'),
+			P('digitizer_id', 'int', 'database ID of the digitizer'),
+			P('trigger_mode', 'str', 'random, external, etc.', '"random"'),
+			P('trigger_frequency_hz', 'float', 'trigger frequency', '1000.0'),
+			P('sampling_frequency_hz', 'float', 'sampling frequency', '1e9'),
+			P('n_triggers', 'int', 'number of triggers', '1000'),
+			P('record_length', 'int', 'record length in samples', '1024'),
+			P('post_trigger', 'int', 'post-trigger size (%)', '0'),
+			P('dc_offset', 'int', 'DC offset (DAC value)'),
+			P('channels', 'List[int]', 'enabled channel indices')
+		]
+	};
+
 	const editorTheme = EditorView.theme(
 		{
 			'&': { color: 'var(--color-base-content)', backgroundColor: 'var(--color-base-100)' },
@@ -83,8 +211,17 @@
 			},
 			'.cm-activeLine': { backgroundColor: 'var(--color-base-200)' },
 			'.cm-activeLineGutter': { backgroundColor: 'var(--color-base-300)' },
-			'&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
-				backgroundColor: 'var(--color-base-300)'
+			'&.cm-focused .cm-selectionBackground': {
+				backgroundColor: 'rgba(49, 103, 255, 0.4)'
+			},
+			'.cm-selectionBackground': {
+				backgroundColor: 'rgba(49, 103, 255, 0.4)'
+			},
+			'.cm-content ::selection': {
+				backgroundColor: 'rgba(49, 103, 255, 0.4)'
+			},
+			'.cm-selectionMatch': {
+				backgroundColor: 'rgba(56, 189, 248, 0.2)'
 			},
 			'.cm-tooltip': {
 				backgroundColor: 'var(--color-base-200)',
@@ -166,6 +303,82 @@
 		};
 	}
 
+	function constructorArgContext(
+		state: EditorState,
+		pos: number
+	): { className: string; tokenFrom: number; used: Set<string> } | null {
+		const text = state.doc.sliceString(0, pos);
+		const stack: { className: string | null; open: number }[] = [];
+		let quote: string | null = null;
+		let escaped = false;
+		for (let i = 0; i < text.length; i++) {
+			const ch = text[i];
+			if (quote) {
+				if (escaped) escaped = false;
+				else if (ch === '\\') escaped = true;
+				else if (ch === quote) quote = null;
+				continue;
+			}
+			if (ch === '"' || ch === "'") {
+				quote = ch;
+				continue;
+			}
+			if (ch === '#') {
+				const nl = text.indexOf('\n', i);
+				if (nl === -1) return null;
+				i = nl;
+				continue;
+			}
+			if (ch === '(') {
+				let j = i - 1;
+				while (j >= 0 && /\s/.test(text[j])) j--;
+				const end = j + 1;
+				while (j >= 0 && /[A-Za-z0-9_]/.test(text[j])) j--;
+				const name = text.slice(j + 1, end);
+				stack.push({ className: CONSTRUCTOR_PARAMS[name] ? name : null, open: i });
+			} else if (ch === ')') {
+				stack.pop();
+			}
+		}
+		if (quote) return null;
+		const top = stack[stack.length - 1];
+		if (!top?.className) return null;
+
+		const args = text.slice(top.open + 1);
+		const used = new Set<string>();
+		let depth = 0;
+		let argQuote: string | null = null;
+		let argEscaped = false;
+		let segmentStart = 0;
+		const recordUsed = (segment: string) => {
+			const match = /^\s*([A-Za-z_]\w*)\s*=/.exec(segment);
+			if (match) used.add(match[1]);
+		};
+		for (let i = 0; i < args.length; i++) {
+			const ch = args[i];
+			if (argQuote) {
+				if (argEscaped) argEscaped = false;
+				else if (ch === '\\') argEscaped = true;
+				else if (ch === argQuote) argQuote = null;
+				continue;
+			}
+			if (ch === '"' || ch === "'") {
+				argQuote = ch;
+				continue;
+			}
+			if (ch === '(' || ch === '[' || ch === '{') depth++;
+			else if (ch === ')' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
+			else if (ch === ',' && depth === 0) {
+				recordUsed(args.slice(segmentStart, i));
+				segmentStart = i + 1;
+			}
+		}
+		const current = args.slice(segmentStart);
+		const trimmed = current.trim();
+		if (trimmed.includes('=') || !/^[A-Za-z_]\w*$/.test(trimmed) && trimmed !== '') return null;
+		return { className: top.className, tokenFrom: pos - trimmed.length, used };
+	}
+
 	function completionSource(ctx: CompletionContext): CompletionResult | null {
 		const before = lineBefore(ctx.state, ctx.pos);
 		const quoted = quotedDetectorRange(before, ctx.pos);
@@ -200,6 +413,25 @@
 
 		const method = methodCompletion(ctx, before);
 		if (method) return method;
+
+		const ctor = constructorArgContext(ctx.state, ctx.pos);
+		if (ctor) {
+			const params = (CONSTRUCTOR_PARAMS[ctor.className] ?? []).filter((p) => !ctor.used.has(p.name));
+			if (params.length) {
+				return {
+					from: ctor.tokenFrom,
+					to: ctx.pos,
+					options: params.map(
+						(param): Completion => ({
+							label: param.name,
+							type: 'property',
+							detail: `${param.type}${param.def !== undefined ? ` = ${param.def}` : ''} · ${param.detail}`,
+							apply: `${param.name}=`
+						})
+					)
+				};
+			}
+		}
 
 		const word = ctx.matchBefore(/[A-Za-z_]\w*/) ?? { from: ctx.pos, to: ctx.pos };
 		if (word.from === word.to && !ctx.explicit) return null;
