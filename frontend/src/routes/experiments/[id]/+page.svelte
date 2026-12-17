@@ -218,6 +218,11 @@ exp = Experiment(name="${name}", description="")
 		}
 	}
 
+	function previewValue(value: unknown): string {
+		if (value === null || value === undefined) return '∅';
+		return JSON.stringify(value) ?? String(value);
+	}
+
 	async function runPreview() {
 		const seq = ++previewSeq;
 		if (!editorValue.trim()) {
@@ -744,9 +749,9 @@ exp = Experiment(name="${name}", description="")
 								<p class="text-sm">VME crates: {preview.experiment.vme_crates?.length ?? 0} · Digitizers: {preview.experiment.digitizers?.length ?? 0} · Readout groups: {preview.experiment.readout_groups?.length ?? 0}</p>
 							{/if}
 							{#if preview.diff?.length}
-								<div class="mt-2 max-h-64 overflow-auto font-mono text-xs">
+								<div class="mt-2 space-y-1 font-mono text-xs">
 									{#each preview.diff as change}
-										<p><span class="opacity-60">{change.path}</span>: {JSON.stringify(change.before)?.slice(0, 120) ?? '∅'} → {JSON.stringify(change.after)?.slice(0, 120) ?? '∅'}</p>
+										<p class="whitespace-pre-wrap break-all"><span class="opacity-60">{change.path}</span>: {previewValue(change.before)} → {previewValue(change.after)}</p>
 									{/each}
 								</div>
 							{/if}
