@@ -164,7 +164,7 @@ async def preview(req: PreviewRequest):
 
 
 @router.post("/workflow-runs/start", status_code=201)
-def start_workflow(req: StartRequest):
+async def start_workflow(req: StartRequest):
     orch = get_orchestrator()
     try:
         ctx = orch.start_workflow(
