@@ -25,6 +25,7 @@
 	let scripts: any[] = $state([]);
 	let members: any[] = $state([]);
 	let allDetectors: any[] = $state([]);
+	let allSensors: any[] = $state([]);
 	let detectorNames: string[] = $state([]);
 	let detectorStatus: Record<string, any> = $state({});
 
@@ -265,6 +266,10 @@ exp = Experiment(name="${name}", description="")
 		try {
 			const { data } = await api.get('/detectors');
 			allDetectors = data;
+		} catch {}
+		try {
+			const { data } = await api.get('/sensor/names');
+			allSensors = data;
 		} catch {}
 		if (exp?.active_definition_version_id) {
 			try {
@@ -727,7 +732,7 @@ exp = Experiment(name="${name}", description="")
 					</button>
 					<span class="text-xs opacity-60">Preview runs automatically as you type.</span>
 				</div>
-				<DefinitionEditor bind:value={editorValue} detectors={allDetectors} />
+				<DefinitionEditor bind:value={editorValue} detectors={allDetectors} sensors={allSensors} />
 				{#if previewError}
 					<div class="alert alert-error">{previewError}</div>
 				{:else if preview}

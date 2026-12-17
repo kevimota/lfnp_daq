@@ -23,12 +23,18 @@
 		channels?: DetectorChannel[];
 	}
 
+	interface SensorInfo {
+		name: string;
+		attributes?: string[];
+	}
+
 	interface Props {
 		value?: string;
 		detectors?: DetectorInfo[];
+		sensors?: SensorInfo[];
 	}
 
-	let { value = $bindable(''), detectors = [] }: Props = $props();
+	let { value = $bindable(''), detectors = [], sensors = [] }: Props = $props();
 	const detectorNames = $derived(detectors.map((d) => d.name).filter(Boolean));
 
 	let editorEl: HTMLDivElement | null = null;
@@ -84,6 +90,14 @@
 	};
 
 	const VME_TYPES = new Set(['VMEBase', 'V965', 'V1190', 'V1290']);
+
+	const CONSTRUCTOR_ENUMS: Record<string, { value: string; type: 'str' | 'number' }[]> = {
+		edge_mode: ['leading', 'trailing', 'both', 'pair'].map((value) => ({ value, type: 'str' })),
+		trigger_mode: ['random', 'external'].map((value) => ({ value, type: 'str' })),
+		resolution_ps: ['25', '100', '200', '800'].map((value) => ({ value, type: 'number' })),
+		dead_time_ns: ['5', '10', '30', '100'].map((value) => ({ value, type: 'number' })),
+		threshold_step: ['2', '16'].map((value) => ({ value, type: 'number' }))
+	};
 
 	interface Param {
 		name: string;
@@ -401,7 +415,7 @@
 		used: Set<string>;
 	}
 
-	function findDetectorRefOpen(text: string): number | null {
+	function getCallStack(text: string): { name: string; open: number }[] {
 		const stack: { name: string; open: number }[] = [];
 		let quote: string | null = null;
 		let escaped = false;
@@ -433,15 +447,44 @@
 				stack.pop();
 			}
 		}
+		return stack;
+	}
+
+	function findCallOpen(text: string, name: string): number | null {
+		const stack = getCallStack(text);
 		for (let i = stack.length - 1; i >= 0; i--) {
-			if (stack[i].name === 'DetectorRef') return stack[i].open;
+			if (stack[i].name === name) return stack[i].open;
 		}
 		return null;
 	}
 
+	function currentArgSegment(args: string): string {
+		let depth = 0;
+		let quote: string | null = null;
+		let escaped = false;
+		let start = 0;
+		for (let i = 0; i < args.length; i++) {
+			const ch = args[i];
+			if (quote) {
+				if (escaped) escaped = false;
+				else if (ch === '\\') escaped = true;
+				else if (ch === quote) quote = null;
+				continue;
+			}
+			if (ch === '"' || ch === "'") {
+				quote = ch;
+				continue;
+			}
+			if (ch === '(' || ch === '[' || ch === '{') depth++;
+			else if (ch === ')' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
+			else if (ch === ',' && depth === 0) start = i + 1;
+		}
+		return args.slice(start);
+	}
+
 	function workingValuesContext(state: EditorState, pos: number): WorkingValuesContext | null {
 		const text = state.doc.sliceString(0, pos);
-		const callOpen = findDetectorRefOpen(text);
+		const callOpen = findCallOpen(text, 'DetectorRef');
 		if (callOpen === null) return null;
 		const callText = text.slice(callOpen + 1);
 		const lastAssignment = [...callText.matchAll(/(?:^|[,(])\s*working_values\s*=\s*\{/g)].pop();
@@ -512,6 +555,184 @@
 		};
 	}
 
+	function quotedSensorRange(
+		before: string,
+		pos: number
+	): { from: number; to: number; quote: string } | null {
+		const match = /(?:^|[,(])\s*sensor\s*=\s*(["'])((?:\\.|(?!\1).)*)$/.exec(before);
+		if (!match) return null;
+		return { from: pos - match[2].length, to: pos, quote: match[1] };
+	}
+
+	function envParamsValueContext(
+		state: EditorState,
+		pos: number
+	): { tokenFrom: number; to: number; quote: string; sensorName: string | null; used: Set<string> } | null {
+		const text = state.doc.sliceString(0, pos);
+		const callOpen = findCallOpen(text, 'EnvCorrection');
+		if (callOpen === null) return null;
+		const callText = text.slice(callOpen + 1);
+		const lastAssignment = [...callText.matchAll(/(?:^|[,(])\s*params\s*=\s*\{/g)].pop();
+		if (!lastAssignment) return null;
+		const braceOpen = callOpen + 1 + lastAssignment.index! + lastAssignment[0].length - 1;
+		const sensorMatch = /(?:^|[,(])\s*sensor\s*=\s*(["'])((?:\\.|(?!\1).)*)\1/.exec(callText);
+		const sensorName = sensorMatch ? sensorMatch[2].replace(/\\(.)/g, '$1') : null;
+
+		let depth = 1;
+		let quote: string | null = null;
+		let quoteStart = -1;
+		let escaped = false;
+		let colonSeen = false;
+		let segmentStart = braceOpen + 1;
+		const used = new Set<string>();
+		const recordUsed = (segment: string) => {
+			const match = /^\s*(?:["'][^"']*["']|[A-Za-z_]\w*)\s*:\s*["']([^"']*)["']/.exec(segment);
+			if (match) used.add(match[1]);
+		};
+
+		for (let i = braceOpen + 1; i < text.length; i++) {
+			const ch = text[i];
+			if (quote) {
+				if (escaped) escaped = false;
+				else if (ch === '\\') escaped = true;
+				else if (ch === quote) quote = null;
+				continue;
+			}
+			if (ch === '"' || ch === "'") {
+				quote = ch;
+				quoteStart = i;
+				escaped = false;
+				continue;
+			}
+			if (ch === '{' || ch === '[' || ch === '(') {
+				depth++;
+				continue;
+			}
+			if (ch === '}' || ch === ']' || ch === ')') {
+				depth--;
+				if (depth === 0) return null;
+				continue;
+			}
+			if (depth === 1 && ch === ':') colonSeen = true;
+			if (depth === 1 && ch === ',') {
+				recordUsed(text.slice(segmentStart, i));
+				segmentStart = i + 1;
+				colonSeen = false;
+			}
+		}
+
+		if (depth !== 1 || !quote || !colonSeen) return null;
+		return { tokenFrom: quoteStart + 1, to: pos, quote, sensorName, used };
+	}
+
+	function formulaContext(
+		state: EditorState,
+		pos: number
+	): { tokenFrom: number; to: number; partial: string; symbols: { label: string; detail: string }[] } | null {
+		const text = state.doc.sliceString(0, pos);
+		const callOpen = findCallOpen(text, 'EnvCorrection');
+		if (callOpen === null) return null;
+		const callText = text.slice(callOpen + 1);
+		const match = /(?:^|[,(])\s*formula\s*=\s*(["'])((?:\\.|(?!\1)[\s\S])*)$/.exec(callText);
+		if (!match) return null;
+		const content = match[2];
+		const wordMatch = /([A-Za-z_]\w*)$/.exec(content);
+		const partial = wordMatch ? wordMatch[1] : '';
+		const tokenFrom = pos - partial.length;
+
+		const keysFromDict = (name: string): string[] => {
+			const dict = new RegExp(`(?:^|[,(])\\s*${name}\\s*=\\s*\\{([\\s\\S]*?)\\}`).exec(callText);
+			if (!dict) return [];
+			const keys: string[] = [];
+			for (const key of dict[1].matchAll(/(?:^|,)\s*(?:["']([A-Za-z_]\w*)["']|([A-Za-z_]\w*))\s*:/g)) {
+				keys.push(key[1] ?? key[2]);
+			}
+			return keys;
+		};
+		const seen = new Set<string>();
+		const symbols: { label: string; detail: string }[] = [];
+		const add = (label: string, detail: string) => {
+			if (seen.has(label)) return;
+			seen.add(label);
+			symbols.push({ label, detail });
+		};
+		add('V0', 'working voltage variable');
+		for (const key of keysFromDict('params')) add(key, 'params variable');
+		for (const key of keysFromDict('constants')) add(key, 'formula constant');
+		add('exp', 'function e^x');
+		add('log', 'natural logarithm');
+		add('sqrt', 'square root');
+		return { tokenFrom, to: pos, partial, symbols };
+	}
+
+	function constructorValueContext(
+		state: EditorState,
+		pos: number
+	):
+		| {
+				tokenFrom: number;
+				to: number;
+				quoted: boolean;
+				quote: string;
+				options: { label: string; quoted: boolean; detail: string }[];
+		  }
+		| null {
+		const text = state.doc.sliceString(0, pos);
+		const stack = getCallStack(text);
+		const frame = stack[stack.length - 1];
+		if (!frame || !CONSTRUCTOR_PARAMS[frame.name]) return null;
+		const current = currentArgSegment(text.slice(frame.open + 1));
+		const match = /^\s*([A-Za-z_]\w*)\s*=\s*([\s\S]*)$/.exec(current);
+		if (!match) return null;
+		const param = CONSTRUCTOR_PARAMS[frame.name].find((p) => p.name === match[1]);
+		if (!param) return null;
+
+		const valueRaw = match[2].trim();
+		let quoted = false;
+		let quote = '"';
+		let typed = valueRaw;
+		if (valueRaw.startsWith('"') || valueRaw.startsWith("'")) {
+			quoted = true;
+			quote = valueRaw[0];
+			typed = valueRaw.slice(1);
+			if (!/^\w*$/.test(typed)) return null;
+		} else if (valueRaw && !/^\w*$/.test(valueRaw)) {
+			return null;
+		}
+		const tokenFrom = pos - typed.length;
+
+		const enumValues = CONSTRUCTOR_ENUMS[param.name];
+		if (enumValues) {
+			if (enumValues.some((item) => item.value === typed)) return null;
+			return {
+				tokenFrom,
+				to: pos,
+				quoted,
+				quote,
+				options: enumValues.map((item) => ({
+					label: item.value,
+					quoted: item.type === 'str',
+					detail: `${item.type} · ${param.detail}`
+				}))
+			};
+		}
+		if (param.type === 'bool') {
+			if (typed === 'True' || typed === 'False') return null;
+			return {
+				tokenFrom,
+				to: pos,
+				quoted,
+				quote,
+				options: ['True', 'False'].map((value) => ({
+					label: value,
+					quoted: false,
+					detail: `bool · ${param.detail}`
+				}))
+			};
+		}
+		return null;
+	}
+
 	function channelDetail(channel: DetectorChannel): string {
 		const kind = channel.kind ? channel.kind.toUpperCase() : '';
 		const value =
@@ -568,6 +789,93 @@
 			return { from: workingValues.tokenFrom, to: workingValues.to, options };
 		}
 
+		const sensorQuoted = quotedSensorRange(before, ctx.pos);
+		if (sensorQuoted) {
+			const sensorNames = sensors.map((s) => s.name).filter(Boolean);
+			return {
+				from: sensorQuoted.from,
+				to: sensorQuoted.to,
+				options: sensorNames.map((name): Completion => {
+					const attrs = sensors.find((s) => s.name === name)?.attributes ?? [];
+					return {
+						label: name,
+						type: 'variable',
+						detail: attrs.length ? `sensor · ${attrs.join(', ')}` : 'sensor',
+						apply: (view, _completion, from, to) => {
+							const pos = view.state.selection.main.head;
+							const currentBefore = lineBefore(view.state, pos);
+							const current = quotedSensorRange(currentBefore, pos);
+							const start = current ? current.from : from;
+							const end = current ? current.to : pos;
+							const quote = current ? current.quote : '"';
+							const hasClosing = view.state.doc.sliceString(pos, pos + 1) === quote;
+							view.dispatch({
+								changes: {
+									from: start,
+									to: end,
+									insert: hasClosing ? name : `${name}${quote}`
+								},
+								selection: { anchor: start + name.length + 1 },
+								userEvent: 'input.complete'
+							});
+						}
+					};
+				})
+			};
+		}
+
+		const paramsValue = envParamsValueContext(ctx.state, ctx.pos);
+		if (paramsValue) {
+			const attrs = (
+				sensors.find((s) => s.name === paramsValue.sensorName)?.attributes ?? []
+			).filter((attr) => !paramsValue.used.has(attr));
+			if (!attrs.length) return { from: paramsValue.tokenFrom, to: paramsValue.to, options: [] };
+			return {
+				from: paramsValue.tokenFrom,
+				to: paramsValue.to,
+				options: attrs.map(
+					(attr): Completion => ({
+						label: attr,
+						type: 'property',
+						detail: paramsValue.sensorName ? `${paramsValue.sensorName} attribute` : 'sensor attribute',
+						apply: (view, _completion, from, to) => {
+							const pos = view.state.selection.main.head;
+							const current = envParamsValueContext(view.state, pos);
+							const start = current ? current.tokenFrom : from;
+							const end = current ? current.to : pos;
+							const quote = current ? current.quote : '"';
+							const hasClosing = view.state.doc.sliceString(pos, pos + 1) === quote;
+							view.dispatch({
+								changes: {
+									from: start,
+									to: end,
+									insert: hasClosing ? attr : `${attr}${quote}`
+								},
+								selection: { anchor: start + attr.length + 1 },
+								userEvent: 'input.complete'
+							});
+						}
+					})
+				)
+			};
+		}
+
+		const formula = formulaContext(ctx.state, ctx.pos);
+		if (formula && (formula.partial || ctx.explicit)) {
+			return {
+				from: formula.tokenFrom,
+				to: formula.to,
+				options: formula.symbols.map(
+					(symbol): Completion => ({
+						label: symbol.label,
+						type: 'variable',
+						detail: symbol.detail,
+						apply: symbol.label
+					})
+				)
+			};
+		}
+
 		const quoted = quotedDetectorRange(before, ctx.pos);
 		if (quoted) {
 			if (!detectorNames.length) return null;
@@ -600,6 +908,46 @@
 
 		const method = methodCompletion(ctx, before);
 		if (method) return method;
+
+		const ctorValue = constructorValueContext(ctx.state, ctx.pos);
+		if (ctorValue) {
+			return {
+				from: ctorValue.tokenFrom,
+				to: ctorValue.to,
+				options: ctorValue.options.map(
+					(option): Completion => ({
+						label: option.label,
+						type: 'property',
+						detail: option.detail,
+						apply: (view, _completion, from, to) => {
+							const pos = view.state.selection.main.head;
+							const current = constructorValueContext(view.state, pos);
+							const start = current ? current.tokenFrom : from;
+							const end = current ? current.to : pos;
+							if (current?.quoted) {
+								const hasClosing = view.state.doc.sliceString(pos, pos + 1) === current.quote;
+								view.dispatch({
+									changes: {
+										from: start,
+										to: end,
+										insert: hasClosing ? option.label : `${option.label}${current.quote}`
+									},
+									selection: { anchor: start + option.label.length + 1 },
+									userEvent: 'input.complete'
+								});
+							} else {
+								const insert = option.quoted ? `"${option.label}"` : option.label;
+								view.dispatch({
+									changes: { from: start, to: end, insert },
+									selection: { anchor: start + insert.length },
+									userEvent: 'input.complete'
+								});
+							}
+						}
+					})
+				)
+			};
+		}
 
 		const ctor = constructorArgContext(ctx.state, ctx.pos);
 		if (ctor) {
