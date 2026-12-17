@@ -198,6 +198,7 @@ async def ramp_detectors_to_safe_state(
     *,
     timeout: float = 300.0,
     ps_interfaces: Optional[dict] = None,
+    abort=None,
 ) -> dict:
     """Best-effort ramp of detectors to a safe HV state (never powers on).
 
@@ -287,7 +288,9 @@ async def ramp_detectors_to_safe_state(
                         ps_id,
                         action,
                     )
-                    await _wait_channels_settled(ps_iface, ch_list, action, timeout)
+                    await _wait_channels_settled(
+                        ps_iface, ch_list, action, timeout, abort=abort
+                    )
                     if action == "off":
                         for ch in ch_list:
                             ps_iface.power_off(ch.slot, ch.channel)
@@ -310,27 +313,51 @@ async def _wait_channels_settled(
     action: str,
     timeout: float,
     tolerance: float = 1.0,
+    abort=None,
 ) -> None:
     """Wait until every channel stopped ramping or reached its target."""
     deadline = time.monotonic() + timeout
     pending = list(channels)
+    near_target: dict[tuple, int] = {}
     while pending and time.monotonic() < deadline:
+        if abort is not None and abort():
+            _LOG.info("Safe-state ramp: settle wait aborted")
+            return
         still = []
         for ch in pending:
             target = ch.standby_value if action == "standby" else 0.0
             status = ps_iface.read_status(ch.slot, ch.channel)
+            if status.get("is_on") is False:
+                # Powered off: VMon can never reach the target, and the
+                # setpoint has already been written.
+                continue
             vmon = ps_iface.read_voltage(ch.slot, ch.channel)
-            ramping = status.get("ramping_up") or status.get("ramping_down")
-            if ramping or abs(vmon - target) > tolerance:
-                still.append(ch)
+            key = (ch.power_supply_id, ch.slot, ch.channel)
+            close = abs(vmon - target) <= tolerance
+            if close and not (status.get("ramping_up") or status.get("ramping_down")):
+                near_target.pop(key, None)
+                continue
+            # The CAEN ramping bit can stick after VMon reached the target;
+            # only trust it as settled after two consecutive in-tolerance reads.
+            if close:
+                near_target[key] = near_target.get(key, 0) + 1
+                if near_target[key] >= 2:
+                    continue
+            else:
+                near_target[key] = 0
+            still.append(ch)
         pending = still
         if pending:
             await asyncio.sleep(0.5)
     if pending:
+        details = ", ".join(
+            f"PS{ch.power_supply_id} ch{ch.slot}/{ch.channel}" for ch in pending
+        )
         _LOG.warning(
-            "Safe-state ramp: %d channel(s) still moving after %.0fs",
+            "Safe-state ramp: %d channel(s) still moving after %.0fs: %s",
             len(pending),
             timeout,
+            details,
         )
 
 

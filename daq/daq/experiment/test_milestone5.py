@@ -4,6 +4,7 @@ import asyncio
 import json
 import math
 import tempfile
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -1348,3 +1349,52 @@ async def test_stable_run_on_exit_standby_keeps_power_on(monkeypatch):
         assert progress["events"] == 4
         assert progress["chunks"] >= 1
         assert progress["remaining_s"] is None
+
+
+class _StuckRampPS(SimCaenPS):
+    """Simulated supply whose ramping bit never clears."""
+
+    def read_status(self, slot, channel):
+        status = super().read_status(slot, channel)
+        status["ramping_down"] = True
+        return status
+
+
+@pytest.mark.asyncio
+async def test_stable_run_exit_ramp_is_bounded_and_progress_freezes(monkeypatch):
+    detector, channels, experiment = _apply_state_setup()
+    monkeypatch.setattr(
+        "daq.core.db.get_session",
+        lambda: _FakeDBSession(detector, channels),
+    )
+    ps = _StuckRampPS(n_channels=8, svmax=3000.0, ramp_rate=50000.0)
+    ps.set_voltage(0, 1, 500.0)
+    ps.power_on(0, 1)
+    # Channel 2 stays powered off: the standby ramp must not wait for it.
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        scanner = StableRunScanner(
+            experiment=experiment,
+            ps_interfaces={1: ps},
+            vme_modules={},
+            digitizers={42: _DigitizerAdapter()},
+            output_dir=Path(tmpdir),
+            trigger_mode="software",
+            trigger_rate_hz=100.0,
+            run_id=9,
+            max_events=4,
+            hv_channels=[(1, 0, 1)],
+            hv_monitoring_rate_hz=1000.0,
+            autosave_interval_events=1,
+            env_correction_mode="off",
+            on_exit="standby",
+        )
+
+        started = time.monotonic()
+        await scanner.run()
+        # A stuck ramping bit must not hold the task for the 300 s default.
+        assert time.monotonic() - started < 15
+
+        first = scanner.progress()["elapsed_s"]
+        await asyncio.sleep(0.05)
+        assert scanner.progress()["elapsed_s"] == first

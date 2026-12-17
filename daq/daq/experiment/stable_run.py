@@ -38,6 +38,7 @@ from ..hardware.power import ps_session
 _LOG = logging.getLogger("daq.experiment.stable_run")
 
 _DISK_WARNING = "warning"
+_EXIT_SETTLE_TIMEOUT = 30.0
 _DISK_CRITICAL = "critical"
 
 
@@ -368,6 +369,7 @@ class StableRunScanner(ExperimentScanner):
         self._resume_event.set()
         self._last_disk_status: Optional[str] = None
         self._run_started = 0.0
+        self._run_finished: Optional[float] = None
 
     def stop(self) -> None:
         self._stop_requested = True
@@ -400,19 +402,41 @@ class StableRunScanner(ExperimentScanner):
             return
         from .safety import ramp_detectors_to_safe_state
 
+        started = time.monotonic()
         try:
-            await ramp_detectors_to_safe_state(
-                detector_names, "standby", ps_interfaces=self.ps_interfaces
+            await asyncio.wait_for(
+                ramp_detectors_to_safe_state(
+                    detector_names,
+                    "standby",
+                    ps_interfaces=self.ps_interfaces,
+                    timeout=_EXIT_SETTLE_TIMEOUT,
+                    abort=lambda: self._stop_requested,
+                ),
+                timeout=_EXIT_SETTLE_TIMEOUT + 5.0,
+            )
+        except TimeoutError:
+            _LOG.warning(
+                "Standby ramp on exit still running after %.0fs; leaving HV to finish it",
+                _EXIT_SETTLE_TIMEOUT,
             )
         except Exception:
             _LOG.exception("Standby ramp on exit failed; falling back to safe off")
             self._leave_hv_safe()
+        else:
+            _LOG.info(
+                "Standby ramp on exit %s in %.1fs",
+                "aborted" if self._stop_requested else "finished",
+                time.monotonic() - started,
+            )
 
     def progress(self) -> dict:
         """Live counters for the dashboard."""
-        elapsed = (
-            max(0.0, time.monotonic() - self._run_started) if self._run_started else 0.0
+        end = (
+            self._run_finished
+            if self._run_finished is not None
+            else time.monotonic()
         )
+        elapsed = max(0.0, end - self._run_started) if self._run_started else 0.0
         chunks = (self.manifest.data.get("chunks") or []) if self.manifest else []
         hv_samples = sum(int(c.get("hv_samples", 0)) for c in chunks)
         adjustments = sum(int(c.get("adjustments", 0)) for c in chunks)
@@ -440,6 +464,7 @@ class StableRunScanner(ExperimentScanner):
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self._stop_requested = False
         self._pause_requested = False
+        self._run_finished = None
         self._disk_pause = False
         self._hv_standby_for_pause = False
         self._resume_event.set()
@@ -519,6 +544,7 @@ class StableRunScanner(ExperimentScanner):
                 else:
                     await asyncio.sleep(0)
 
+            self._run_finished = time.monotonic()
             if self._stop_requested:
                 await self._close_chunk("stopped")
                 self.manifest.set_status("stopped")

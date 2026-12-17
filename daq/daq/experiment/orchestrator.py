@@ -639,6 +639,8 @@ class WorkflowOrchestrator:
             detector_names,
             action,
             ps_interfaces=ctx.hardware_handles.get("ps_interfaces"),
+            # Don't hold workflow teardown for a slow ramp; hardware keeps moving.
+            timeout=30.0,
         )
         if result["errors"]:
             await self._notify(
