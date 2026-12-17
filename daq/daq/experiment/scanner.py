@@ -222,16 +222,6 @@ class HVMonitor:
             "channels": [dict(ch) for ch in self._snapshot["channels"]],
         }
 
-    def event_fields(self) -> dict:
-        channels = self._snapshot["channels"]
-        return {
-            "hv_vset": [ch["vset"] for ch in channels],
-            "hv_vmon": [ch["vmon"] for ch in channels],
-            "hv_imon": [ch["imon"] for ch in channels],
-            "hv_vcorr": [ch["vcorr"] for ch in channels],
-            "env_values": list(self._env_values),
-        }
-
     def monitoring_sample(self) -> dict:
         channels = self._snapshot["channels"]
         return {
@@ -952,7 +942,6 @@ class ExperimentScanner:
             "timestamp_ms": np.uint64(int(time.time() * 1000)),
             "event_status": np.int32(status),
         }
-        event.update(self.hv_monitor.event_fields())
         vme_events = vme_events or {}
 
         for key, module in self.vme_modules.items():

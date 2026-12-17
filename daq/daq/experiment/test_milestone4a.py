@@ -75,15 +75,10 @@ def _event(event_id: int) -> dict:
     return {
         "event_id": np.int32(event_id),
         "timestamp_ms": np.uint64(1000 + event_id),
-        "hv_vset": [500.0],
-        "hv_vmon": [500.0],
-        "hv_imon": [0.001],
-        "hv_vcorr": [500.0],
         "digitizer_42_ch0_waveform": [],
         "vme_0_n_hits": np.int32(0),
         "vme_0_channel": [],
         "vme_0_adc": [],
-        "env_values": [],
     }
 
 
@@ -117,10 +112,6 @@ def test_hv_monitor():
     assert ch1["vset"] == pytest.approx(500.0)
     assert ch1["is_on"] is True
     assert ch1["tripped"] is False
-    fields = monitor.event_fields()
-    assert len(fields["hv_vset"]) == 8
-    assert len(fields["hv_vmon"]) == 8
-    assert len(fields["hv_imon"]) == 8
     sample = monitor.monitoring_sample()
     assert len(sample["is_on"]) == 8
 
@@ -133,7 +124,7 @@ def test_hv_monitor_explicit_channels():
     snapshot = monitor.poll()
 
     assert [(ch["slot"], ch["channel"]) for ch in snapshot["channels"]] == [(0, 3), (1, 2)]
-    assert list(monitor.event_fields()["hv_vset"]) == pytest.approx([500.0, 0.0])
+    assert list(monitor.monitoring_sample()["hv_vset"]) == pytest.approx([500.0, 0.0])
     with pytest.raises(ValueError):
         HVMonitor({}, channels=[(2, 0, 0)])
 
@@ -338,8 +329,6 @@ async def test_explicit_hv_channels_scan():
         with uproot.open(path) as f:
             events = f["point_000/events"]
             assert events.num_entries == 2
-            assert len(events["hv_vset"].array()[0]) == 2
-            assert events["hv_vset"].array()[0].tolist() == pytest.approx([300.0, 300.0])
             hv = f["point_000/hv_monitoring"]
             assert len(hv["hv_vset"].array()[0]) == 2
 

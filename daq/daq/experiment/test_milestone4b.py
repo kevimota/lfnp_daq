@@ -203,11 +203,6 @@ def test_run_writer_periodic_autosave_events_and_time():
         event = {
             "event_id": np.int32(0),
             "timestamp_ms": np.uint64(1000),
-            "hv_vset": [500.0],
-            "hv_vmon": [500.0],
-            "hv_imon": [0.001],
-            "hv_vcorr": [500.0],
-            "env_values": [],
         }
         writer.write_event(dict(event))
         assert not path.exists()
