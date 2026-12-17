@@ -1302,3 +1302,49 @@ async def test_apply_state_reports_channel_that_never_powers_on(monkeypatch):
 
     assert result["success"] is False
     assert "did not power on" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_stable_run_on_exit_standby_keeps_power_on(monkeypatch):
+    detector, channels, experiment = _apply_state_setup()
+    monkeypatch.setattr(
+        "daq.core.db.get_session",
+        lambda: _FakeDBSession(detector, channels),
+    )
+    ps = SimCaenPS(n_channels=8, svmax=3000.0, ramp_rate=50000.0)
+    ps.set_voltage(0, 1, 500.0)
+    ps.power_on(0, 1)
+    ps.set_voltage(0, 2, 12.0)
+    ps.power_on(0, 2)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        scanner = StableRunScanner(
+            experiment=experiment,
+            ps_interfaces={1: ps},
+            vme_modules={},
+            digitizers={42: _DigitizerAdapter()},
+            output_dir=Path(tmpdir),
+            trigger_mode="software",
+            trigger_rate_hz=100.0,
+            run_id=8,
+            max_events=4,
+            hv_channels=[(1, 0, 1)],
+            hv_monitoring_rate_hz=1000.0,
+            autosave_interval_events=1,
+            env_correction_mode="off",
+            on_exit="standby",
+        )
+
+        await scanner.run()
+
+        # standby = low voltage with power still on, never a power-off.
+        assert ps._vset[1] == pytest.approx(10.0)
+        assert ps._vset[2] == pytest.approx(5.0)
+        assert ps.read_status(0, 1)["is_on"] is True
+        assert ps.read_status(0, 2)["is_on"] is True
+
+        progress = scanner.progress()
+        assert progress["kind"] == "stable_run"
+        assert progress["events"] == 4
+        assert progress["chunks"] >= 1
+        assert progress["remaining_s"] is None

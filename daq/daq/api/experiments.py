@@ -248,6 +248,16 @@ def resume_workflow(workflow_run_id: int):
 def workflow_status(workflow_run_id: int):
     ctx = _context_or_404(workflow_run_id)
     orch = get_orchestrator()
+    scanner = None
+    task_context = getattr(ctx, "task_context", None)
+    if task_context is not None:
+        scanner = task_context.hardware_handles.get("scanner")
+    progress = None
+    if scanner is not None and hasattr(scanner, "progress"):
+        try:
+            progress = scanner.progress()
+        except Exception:
+            progress = None
     return {
         "workflow_run_id": ctx.workflow_run_id,
         "experiment_id": ctx.experiment_id,
@@ -256,6 +266,7 @@ def workflow_status(workflow_run_id: int):
         "current_task_index": ctx.current_task_index,
         "current_task_type": ctx.current_task_type,
         "error": ctx.error,
+        "progress": progress,
         "locks": [list(map(str, lock.resource_key)) for lock in orch._arbiter.get_workflow_locks(ctx.workflow_run_id)],
     }
 

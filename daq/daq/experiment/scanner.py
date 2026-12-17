@@ -498,6 +498,9 @@ class ExperimentScanner:
         self._digitizer_configs: dict = {}
         self._active_digitizer_points: list = []
         self._opened_digitizers: list = []
+        self._points_total = 0
+        self._current_point = -1
+        self._scan_started = 0.0
 
     def stop(self) -> None:
         """Request a graceful stop after the current trigger."""
@@ -590,10 +593,26 @@ class ExperimentScanner:
         elif event_type == "hv_trip":
             _LOG.error("%s", payload.get("message", "HV trip"))
 
+    def progress(self) -> dict:
+        """Live counters for the dashboard."""
+        return {
+            "kind": "scan",
+            "point_index": self._current_point,
+            "points_total": self._points_total,
+            "elapsed_s": (
+                max(0.0, time.monotonic() - self._scan_started)
+                if self._scan_started
+                else 0.0
+            ),
+        }
+
     async def run(self, voltage_points: list[float]) -> Path:
         """Run the scan through all voltage points and return the ROOT path."""
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self._stop_requested = False
+        self._points_total = len(voltage_points)
+        self._current_point = -1
+        self._scan_started = time.monotonic()
         file_path = self.output_dir / f"scan_{self.scan_id:06d}.root"
         self.writer = ScanWriter(
             file_path,
@@ -618,6 +637,7 @@ class ExperimentScanner:
             for point_idx, voltage in enumerate(voltage_points):
                 if self._stop_requested:
                     break
+                self._current_point = point_idx
                 await self._run_point(point_idx, voltage)
             if self._stop_requested:
                 self._leave_hv_safe()

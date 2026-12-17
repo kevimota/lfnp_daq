@@ -38,6 +38,7 @@
 
 	// Dashboard live state
 	let selectedRunId: number | null = $state(null);
+	let followLive = true;
 	let wsConnected = $state(false);
 	let lastAdjustment: any = $state(null);
 	let tripMessage: string | null = $state(null);
@@ -81,6 +82,23 @@
 
 	function fmtNumber(value: any): string {
 		return value === null || value === undefined ? '—' : Number(value).toFixed(2);
+	}
+
+	function fmtDuration(value: number | null | undefined): string {
+		if (value === null || value === undefined) return '—';
+		const total = Math.max(0, Math.round(value));
+		const h = Math.floor(total / 3600);
+		const m = Math.floor((total % 3600) / 60);
+		const s = total % 60;
+		return `${h > 0 ? `${h}:` : ''}${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+	}
+
+	function progressPercent(progress: any): number | null {
+		if (!progress) return null;
+		if (progress.duration_s) return Math.min(100, (100 * (progress.elapsed_s ?? 0)) / progress.duration_s);
+		if (progress.max_events) return Math.min(100, (100 * (progress.events ?? 0)) / progress.max_events);
+		if (progress.points_total) return Math.min(100, (100 * ((progress.point_index ?? 0) + 1)) / progress.points_total);
+		return null;
 	}
 
 	function workflowName(run: any): string {
@@ -138,6 +156,10 @@
 			pollError = formatApiError(err, 'Dashboard refresh failed');
 		} finally {
 			pollInFlight = false;
+		}
+		if (followLive) {
+			const liveRun = runs.find((r: any) => r.live);
+			if (liveRun && selectedRunId !== liveRun.id) selectedRunId = liveRun.id;
 		}
 		if (
 			ws &&
@@ -209,6 +231,7 @@
 					for (const wf of msg.workflows ?? []) {
 						const run = runs.find((r: any) => r.id === wf.workflow_run_id);
 						if (!run) continue;
+						if (wf.state) run.effective_status = wf.state;
 						run.live = {
 							...(run.live ?? {}),
 							experiment_state: wf.state,
@@ -497,8 +520,10 @@ exp = Experiment(name="${name}", description="")
 
 	async function startWorkflow(wfId: number) {
 		try {
-			await api.post(`/experiments/${experimentId}/workflows/${wfId}/start`);
+			const { data } = await api.post(`/experiments/${experimentId}/workflows/${wfId}/start`);
 			toast.success('Workflow started');
+			followLive = true;
+			selectedRunId = data?.id ?? null;
 			tab = 'dashboard';
 			await fetchRuns();
 			connectWs();
@@ -804,6 +829,29 @@ exp = Experiment(name="${name}", description="")
 							{#if selectedRun.live?.current_task_type}
 								<p class="text-sm opacity-70">Current task: <code>{selectedRun.live.current_task_type}</code> (step {(selectedRun.live.current_task_index ?? 0) + 1})</p>
 							{/if}
+							{@const progress = selectedRun.live?.progress}
+							{#if progress}
+								{@const percent = progressPercent(progress)}
+								<div class="mt-1 flex flex-col gap-1">
+									{#if percent !== null}
+										<progress class="progress progress-primary w-full" value={percent} max="100"></progress>
+									{/if}
+									<div class="flex flex-wrap gap-1 text-xs">
+										<span class="badge badge-ghost">elapsed {fmtDuration(progress.elapsed_s)}</span>
+										{#if progress.remaining_s !== null && progress.remaining_s !== undefined}
+											<span class="badge badge-ghost">remaining {fmtDuration(progress.remaining_s)}</span>
+										{/if}
+										{#if progress.kind === 'scan'}
+											<span class="badge badge-ghost">point {(progress.point_index ?? 0) + 1}/{progress.points_total || '?'}</span>
+										{:else}
+											<span class="badge badge-ghost">{progress.events} events</span>
+											<span class="badge badge-ghost">{progress.hv_samples} HV samples</span>
+											<span class="badge badge-ghost">{progress.adjustments} adjustments</span>
+											<span class="badge badge-ghost">{progress.chunks} chunks</span>
+										{/if}
+									</div>
+								</div>
+							{/if}
 						{/if}
 						{#if lastAdjustment}
 							<p class="text-sm">
@@ -818,8 +866,8 @@ exp = Experiment(name="${name}", description="")
 
 				<div class="flex flex-wrap items-center gap-2">
 					{#if pollError}<span class="text-xs text-error">{pollError}</span>{/if}
-					<button class="btn btn-sm" onclick={() => runAction('pause')} disabled={!selectedRun?.live}><Pause size={14} /> Pause</button>
-					<button class="btn btn-sm" onclick={() => runAction('resume')} disabled={!selectedRun?.live}><Play size={14} /> Resume</button>
+					<button class="btn btn-sm btn-warning" onclick={() => runAction('pause')} disabled={!selectedRun?.live}><Pause size={14} /> Pause</button>
+					<button class="btn btn-sm btn-success" onclick={() => runAction('resume')} disabled={!selectedRun?.live}><Play size={14} /> Resume</button>
 					<button class="btn btn-sm btn-error" onclick={() => runAction('stop')} disabled={!selectedRun?.live}><Square size={14} /> Emergency stop</button>
 					<button class="btn btn-sm btn-ghost" onclick={pollDashboard}><RefreshCw size={14} /></button>
 					{#if selectedRun}
@@ -1052,7 +1100,7 @@ exp = Experiment(name="${name}", description="")
 							<thead class="sticky top-0 z-10 bg-base-100"><tr><th>Run</th><th>Workflow</th><th>Status</th><th>Started</th><th></th></tr></thead>
 							<tbody>
 								{#each filteredRuns as run (run.id)}
-									<tr class="cursor-pointer" class:bg-base-200={selectedRunId === run.id} onclick={() => (selectedRunId = run.id)}>
+									<tr class="cursor-pointer" class:bg-base-200={selectedRunId === run.id} onclick={() => { selectedRunId = run.id; followLive = false; }}>
 										<td>#{run.id}</td>
 										<td>{workflows.find((w: any) => w.id === run.workflow_id)?.name ?? run.workflow_id ?? '—'}</td>
 										<td><span class="badge {badge(run.effective_status)}">{run.effective_status}</span></td>

@@ -385,6 +385,57 @@ class StableRunScanner(ExperimentScanner):
         self._pause_requested = False
         self._resume_event.set()
 
+    async def _apply_exit_state(self) -> None:
+        """Honor ``on_exit``: standby keeps power on, off powers down, keep does nothing."""
+        if self.on_exit == "keep":
+            return
+        if self.on_exit == "off":
+            self._leave_hv_safe()
+            return
+        detector_names = [
+            det.name for det in getattr(self.experiment, "detectors", []) if det.name
+        ]
+        if not detector_names:
+            self._leave_hv_safe()
+            return
+        from .safety import ramp_detectors_to_safe_state
+
+        try:
+            await ramp_detectors_to_safe_state(
+                detector_names, "standby", ps_interfaces=self.ps_interfaces
+            )
+        except Exception:
+            _LOG.exception("Standby ramp on exit failed; falling back to safe off")
+            self._leave_hv_safe()
+
+    def progress(self) -> dict:
+        """Live counters for the dashboard."""
+        elapsed = (
+            max(0.0, time.monotonic() - self._run_started) if self._run_started else 0.0
+        )
+        chunks = (self.manifest.data.get("chunks") or []) if self.manifest else []
+        hv_samples = sum(int(c.get("hv_samples", 0)) for c in chunks)
+        adjustments = sum(int(c.get("adjustments", 0)) for c in chunks)
+        if self.writer is not None:
+            hv_samples += len(self.writer.hv_samples)
+            adjustments += len(self.writer.adjustments)
+        return {
+            "kind": "stable_run",
+            "elapsed_s": elapsed,
+            "duration_s": self.duration_s,
+            "remaining_s": (
+                max(0.0, self.duration_s - elapsed)
+                if self.duration_s is not None
+                else None
+            ),
+            "events": self._events_total,
+            "max_events": self.max_events,
+            "chunks": len(self.chunk_paths),
+            "hv_samples": hv_samples,
+            "adjustments": adjustments,
+            "status": self.manifest.data.get("status") if self.manifest else None,
+        }
+
     async def run(self) -> Path:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self._stop_requested = False
@@ -472,14 +523,14 @@ class StableRunScanner(ExperimentScanner):
                 await self._close_chunk("stopped")
                 self.manifest.set_status("stopped")
                 self.manifest.write()
-                self._leave_hv_safe()
+                await self._apply_exit_state()
                 return self._last_path()
 
             await self._close_chunk("completed")
             self.manifest.set_status("completed")
             self.manifest.write()
             if self.on_exit in ("standby", "off"):
-                self._leave_hv_safe()
+                await self._apply_exit_state()
             return self._last_path()
 
         except HVTripError as exc:
