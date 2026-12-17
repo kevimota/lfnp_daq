@@ -5,7 +5,7 @@ from sqlmodel import select
 
 from ..core.config import config
 from ..core.db import SessionDep
-from ..models.sensor import SensorData, SensorDataCreate
+from ..models.sensor import Sensor, SensorData, SensorDataCreate
 
 router = APIRouter(prefix="/sensor", tags=["Sensor"])
 
@@ -44,8 +44,19 @@ async def limit_sensor_body_size(request: Request) -> None:
     dependencies=[Depends(verify_sensor_api_key), Depends(limit_sensor_body_size)],
 )
 def post_sensor_data(req: SensorDataCreate, session: SessionDep):
-    record = SensorData(name=req.name, data=req.data)
+    now = datetime.now(UTC)
+    record = SensorData(name=req.name, data=req.data, timestamp=now)
     session.add(record)
+    attributes = sorted(req.data.keys()) if req.data else []
+    sensor = session.get(Sensor, req.name)
+    if sensor is None:
+        # shortcut: a concurrent first reading could race on the primary key;
+        # the sender can retry in that case.
+        session.add(Sensor(name=req.name, attributes=attributes, last_seen=now))
+    else:
+        sensor.attributes = attributes
+        sensor.last_seen = now
+        session.add(sensor)
     session.commit()
     session.refresh(record)
     return record
@@ -53,18 +64,10 @@ def post_sensor_data(req: SensorDataCreate, session: SessionDep):
 
 @router.get("/names")
 def get_sensor_names(session: SessionDep):
-    # PostgreSQL DISTINCT ON: latest row per sensor name in one query.
-    latest = session.exec(
-        select(SensorData)
-        .distinct(SensorData.name)
-        .order_by(SensorData.name, SensorData.timestamp.desc())
-    ).all()
+    sensors = session.exec(select(Sensor).order_by(Sensor.name)).all()
     return [
-        {
-            "name": row.name,
-            "attributes": list(row.data.keys()) if row.data else [],
-        }
-        for row in latest
+        {"name": sensor.name, "attributes": list(sensor.attributes or [])}
+        for sensor in sensors
     ]
 
 
