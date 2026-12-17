@@ -33,15 +33,48 @@
 		return Object.entries(value ?? {});
 	}
 
+	function unwrap(prop: any): any {
+		if (!prop) return {};
+		const branches = prop.anyOf ?? prop.oneOf;
+		if (Array.isArray(branches)) {
+			const nonNull = branches.filter((branch: any) => branch.type !== 'null');
+			if (nonNull.length === 1) {
+				const inner = unwrap(nonNull[0]);
+				return {
+					...inner,
+					title: prop.title ?? inner.title,
+					description: prop.description ?? inner.description,
+					default: prop.default ?? inner.default
+				};
+			}
+		}
+		return prop;
+	}
+
 	function optionsFor(prop: any): string[] {
-		if (!prop) return [];
-		if (Array.isArray(prop.enum)) return prop.enum.map((value: any) => String(value));
-		const pattern = prop.pattern;
+		const field = unwrap(prop);
+		if (!field) return [];
+		if (Array.isArray(field.enum)) return field.enum.map((value: any) => String(value));
+		const pattern = field.pattern;
 		if (typeof pattern === 'string') {
 			const match = /^\^\(?([\w-]+(?:\|[\w-]+)*)\)?\$$/.exec(pattern);
 			if (match) return match[1].split('|');
 		}
 		return [];
+	}
+
+	function parseList(text: string, itemType: string | undefined): any[] {
+		const items = text
+			.split(',')
+			.map((value) => value.trim())
+			.filter(Boolean);
+		if (itemType === 'number' || itemType === 'integer') {
+			return items.map(Number).filter((value: number) => !Number.isNaN(value));
+		}
+		if (itemType === 'boolean') {
+			return items.map((value) => value.toLowerCase() === 'true' || value === '1');
+		}
+		return items;
 	}
 
 	function defaultsFor(type: string): Record<string, any> {
@@ -231,15 +264,15 @@
 
 {#if draft}
 	<div class="modal modal-open" role="dialog">
-		<div class="modal-box max-w-3xl">
-			<h3 class="text-lg font-semibold">
+		<div class="modal-box max-h-[85vh] max-w-3xl overflow-y-auto">
+			<h3 class="text-lg font-bold">
 				{editingIndex === -1 ? 'Add task' : `Edit task ${(editingIndex ?? 0) + 1}`}
 			</h3>
-			<div class="mt-2 flex flex-col gap-3">
-				<label class="form-control">
-					<span class="label-text text-xs">Task type</span>
+			<div class="mt-3 flex flex-col gap-4">
+				<div class="form-control flex flex-col">
+					<span class="label-text">Task type</span>
 					<select
-						class="select select-bordered select-sm"
+						class="select select-bordered w-full"
 						value={draft.type}
 						onchange={(e) => changeDraftType(e.currentTarget.value)}
 					>
@@ -248,40 +281,41 @@
 						{/each}
 					</select>
 					{#if schemaFor(draft.type).description}
-						<span class="text-xs opacity-60">{schemaFor(draft.type).description}</span>
+						<span class="text-sm opacity-60">{schemaFor(draft.type).description}</span>
 					{/if}
-				</label>
+				</div>
 
-				<div class="grid gap-3 md:grid-cols-2">
+				<div class="grid gap-4 md:grid-cols-2">
 					{#each entries(schemaFor(draft.type).properties) as [key, prop]}
-						{@const options = optionsFor(prop)}
+						{@const field = unwrap(prop)}
+						{@const options = optionsFor(field)}
 						{@const required = (schemaFor(draft.type).required ?? []).includes(key)}
-						<div class="form-control">
-							<span class="label-text text-xs">
-								{prop.title ?? key}{#if required}<span class="text-error"> *</span>{/if}
+						<div class="form-control flex flex-col">
+							<span class="label-text">
+								{field.title ?? key}{#if required}<span class="text-error"> *</span>{/if}
 							</span>
-							{#if isDetectorList(key, prop)}
+							{#if isDetectorList(key, field)}
 								<div class="flex flex-wrap gap-x-3 gap-y-1 rounded-box border border-base-300 p-2">
 									{#each detectorNames as name (name)}
-										<label class="label cursor-pointer gap-1">
+										<label class="label cursor-pointer gap-2">
 											<input
 												type="checkbox"
-												class="checkbox checkbox-xs"
+												class="checkbox checkbox-sm"
 												checked={(draft.params[key] ?? []).includes(name)}
 												onchange={(e) => toggleDetector(key, name, e.currentTarget.checked)}
 											/>
-											<span class="label-text text-xs">{name}</span>
+											<span class="label-text">{name}</span>
 										</label>
 									{:else}
-										<span class="text-xs opacity-60">No detectors in the active definition.</span>
+										<span class="text-sm opacity-60">No detectors in the active definition.</span>
 									{/each}
 								</div>
-								<span class="text-xs opacity-60">
+								<span class="text-sm opacity-60">
 									{key === 'detectors' ? 'Leave empty to use all detectors.' : 'From the active definition.'}
 								</span>
 							{:else if isDetectorSingle(key)}
 								<select
-									class="select select-bordered select-sm"
+									class="select select-bordered w-full"
 									value={draft.params[key] ?? ''}
 									onchange={(e) => setParam(key, e.currentTarget.value)}
 								>
@@ -292,7 +326,7 @@
 								</select>
 							{:else if options.length}
 								<select
-									class="select select-bordered select-sm"
+									class="select select-bordered w-full"
 									value={draft.params[key] ?? ''}
 									onchange={(e) => setParam(key, e.currentTarget.value)}
 								>
@@ -301,35 +335,28 @@
 										<option value={option}>{option}</option>
 									{/each}
 								</select>
-							{:else if prop.type === 'boolean'}
+							{:else if field.type === 'boolean'}
 								<input
 									type="checkbox"
-									class="toggle toggle-sm"
+									class="toggle"
 									checked={!!draft.params[key]}
 									onchange={(e) => setParam(key, e.currentTarget.checked)}
 								/>
-							{:else if prop.type === 'number' || prop.type === 'integer'}
-								<input type="number" class="input input-bordered input-sm" bind:value={draft.params[key]} />
-							{:else if prop.type === 'array' && prop.items?.type === 'string'}
+							{:else if field.type === 'number' || field.type === 'integer'}
+								<input type="number" class="input input-bordered w-full" bind:value={draft.params[key]} />
+							{:else if field.type === 'array' && ['string', 'number', 'integer', 'boolean'].includes(field.items?.type ?? '')}
 								<input
-									class="input input-bordered input-sm"
+									class="input input-bordered w-full"
 									placeholder="comma-separated"
 									value={(draft.params[key] ?? []).join(', ')}
-									onchange={(e) =>
-										setParam(
-											key,
-											e.currentTarget.value
-												.split(',')
-												.map((value: string) => value.trim())
-												.filter(Boolean)
-										)}
+									onchange={(e) => setParam(key, parseList(e.currentTarget.value, field.items?.type))}
 								/>
-							{:else if prop.type === 'string'}
-								<input class="input input-bordered input-sm" bind:value={draft.params[key]} />
+							{:else if field.type === 'string'}
+								<input class="input input-bordered w-full" bind:value={draft.params[key]} />
 							{:else}
 								<textarea
-									class="textarea textarea-bordered textarea-sm font-mono text-xs"
-									rows="2"
+									class="textarea textarea-bordered w-full font-mono text-sm"
+									rows="3"
 									placeholder="JSON value"
 									value={JSON.stringify(draft.params[key] ?? null, null, 2)}
 									oninput={(e) => {
@@ -339,20 +366,21 @@
 									}}
 								></textarea>
 							{/if}
-							{#if prop.description}
-								<span class="text-xs opacity-60">{prop.description}</span>
+							{#if field.description}
+								<span class="text-sm opacity-60">{field.description}</span>
 							{/if}
 						</div>
 					{/each}
 				</div>
 				{#if editorError}
-					<div class="alert alert-error alert-sm">{editorError}</div>
+					<div class="alert alert-error">{editorError}</div>
 				{/if}
 			</div>
 			<div class="modal-action">
-				<button class="btn btn-ghost btn-sm" onclick={closeEditor}>Cancel</button>
-				<button class="btn btn-primary btn-sm" onclick={saveDraft}>Save task</button>
+				<button class="btn btn-ghost" onclick={closeEditor}>Cancel</button>
+				<button class="btn btn-primary" onclick={saveDraft}>Save task</button>
 			</div>
 		</div>
+		<div class="modal-backdrop" onclick={closeEditor}></div>
 	</div>
 {/if}
