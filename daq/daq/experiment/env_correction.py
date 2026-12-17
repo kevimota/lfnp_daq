@@ -313,14 +313,17 @@ class EnvCorrectionController:
 
     async def prepare(self) -> None:
         """Read SVMax for every bound channel and seed sensor fields."""
+        # Imported lazily: the definition-loader subprocess imports this module
+        # under a 128 MB address-space limit, and the CAEN library is too big.
+        from ..hardware.power import ps_session
+
         self._sync_env_monitor()
         for channel in self.channels:
             key = (channel.ps_id, channel.slot, channel.channel)
             if key in self._svmax:
                 continue
             ps_iface = self.ps_interfaces[channel.ps_id]
-            ps_iface.connect()
-            try:
+            with ps_session(ps_iface):
                 if hasattr(ps_iface, "read_voltage_limit"):
                     vmax = float(ps_iface.read_voltage_limit(channel.slot, channel.channel))
                 elif hasattr(ps_iface, "svmax"):
@@ -329,8 +332,6 @@ class EnvCorrectionController:
                     raise RuntimeError(
                         f"Power supply {channel.ps_id} cannot report SVMax"
                     )
-            finally:
-                ps_iface.disconnect()
             self._svmax[key] = vmax
         now = self.monotonic_fn()
         for detector, group in self._groups.items():
@@ -751,13 +752,12 @@ class EnvCorrectionController:
             elif dry_run:
                 status = "dry_run"
             else:
+                from ..hardware.power import ps_session
+
                 ps_iface = self.ps_interfaces[channel.ps_id]
                 try:
-                    ps_iface.connect()
-                    try:
+                    with ps_session(ps_iface):
                         ps_iface.set_voltage(channel.slot, channel.channel, target)
-                    finally:
-                        ps_iface.disconnect()
                 except Exception as exc:
                     status = "write_failed"
                     reason_text = str(exc)
@@ -812,6 +812,8 @@ class EnvCorrectionController:
     async def _wait_for_ramp(
         self, key: tuple[int, int, int], target: float
     ) -> None:
+        from ..hardware.power import ps_session
+
         ps_id, slot, channel = key
         ps_iface = self.ps_interfaces[ps_id]
         deadline = self.monotonic_fn() + self.ramp_timeout_seconds
@@ -820,8 +822,7 @@ class EnvCorrectionController:
                 raise TimeoutError(
                     f"HV ramp timeout for PS{ps_id} {slot}/{channel} -> {target} V"
                 )
-            ps_iface.connect()
-            try:
+            with ps_session(ps_iface):
                 status = ps_iface.read_status(slot, channel)
                 if (
                     status.get("tripped")
@@ -834,8 +835,6 @@ class EnvCorrectionController:
                         f"HV fault during correction on PS{ps_id} {slot}/{channel}"
                     )
                 vmon = ps_iface.read_voltage(slot, channel)
-            finally:
-                ps_iface.disconnect()
             ramping = status.get("ramping_up") or status.get("ramping_down")
             if not ramping and abs(vmon - target) <= self.ramp_tolerance_v:
                 return

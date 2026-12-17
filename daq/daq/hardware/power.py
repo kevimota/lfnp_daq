@@ -1,4 +1,5 @@
 import logging
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, UTC
 
 from caen_libs import caenhvwrapper as hv
@@ -51,6 +52,40 @@ _TRANSIENT_HV_CODES = frozenset(
         hv.Error.Code.LOGOUTFAILED,
     }
 )
+
+
+def _owns_connection(ps_iface) -> bool:
+    """Return True unless a real CAEN interface already holds a session."""
+    if "device" in getattr(ps_iface, "__dict__", {}):
+        return ps_iface.device is None
+    return True
+
+
+@contextmanager
+def ps_session(ps_iface):
+    """Reuse an already-open CAEN session instead of logging in again.
+
+    Callers that hold an outer session keep it open while nested helpers run;
+    only the outer owner connects and disconnects.  Simulated/fake interfaces
+    without a ``device`` attribute keep their normal connect/disconnect calls.
+    """
+    owns = _owns_connection(ps_iface)
+    if owns:
+        ps_iface.connect()
+    try:
+        yield ps_iface
+    finally:
+        if owns:
+            ps_iface.disconnect()
+
+
+@contextmanager
+def ps_sessions(ps_interfaces: dict):
+    """Hold one CAEN session per power supply for an entire operation."""
+    with ExitStack() as stack:
+        for ps_iface in ps_interfaces.values():
+            stack.enter_context(ps_session(ps_iface))
+        yield
 
 
 def is_transient_hv_error(exc: BaseException) -> bool:

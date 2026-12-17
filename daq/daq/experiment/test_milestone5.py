@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import uproot
+from caen_libs import caenhvwrapper as hv
 
 from .arbiter import ResourceArbiter
 from .dsl import (
@@ -34,6 +35,7 @@ from .tasks import TaskContext
 from .tasks.apply_state import ApplyDetectorStateParams, ApplyDetectorStateTask
 from .tasks.stable_run import StableRunParams, StableRunTask
 from .tasks.unified_scan import UnifiedScanParams, UnifiedScanTask
+from ..hardware.power import ps_session
 from ..hardware.sim_power import SimCaenPS
 
 NOW = datetime(2026, 1, 15, 12, 0, 0, tzinfo=UTC)
@@ -1062,3 +1064,154 @@ async def test_apply_state_standby_does_not_apply_correction(monkeypatch):
     assert ps._vset[1] == pytest.approx(10.0)
     assert ps._vset[2] == pytest.approx(5.0)
     assert not [e for e in broadcaster.events if e.get("type") == "hv_adjustment"]
+
+
+class _SessionPS(SimCaenPS):
+    """Simulated PS with a CAEN-like device handle to track sessions."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.device = None
+        self.connect_calls = 0
+        self.disconnect_calls = 0
+
+    def connect(self):
+        self.connect_calls += 1
+        self.device = object()
+        return True
+
+    def disconnect(self):
+        self.disconnect_calls += 1
+        self.device = None
+
+
+def test_ps_session_reuses_open_connection():
+    ps = _SessionPS(n_channels=8)
+    with ps_session(ps):
+        assert ps.connect_calls == 1
+        with ps_session(ps):
+            assert ps.connect_calls == 1
+        assert ps.disconnect_calls == 0
+    assert ps.disconnect_calls == 1
+    assert ps.device is None
+
+
+@pytest.mark.asyncio
+async def test_apply_state_holds_one_session_per_power_supply(monkeypatch):
+    detector, channels, experiment = _apply_state_setup()
+    monkeypatch.setattr(
+        "daq.core.db.get_session",
+        lambda: _FakeDBSession(detector, channels),
+    )
+    ps = _SessionPS(n_channels=8, svmax=3000.0, ramp_rate=50000.0)
+    sensors = FakeSensors()
+    sensors.put("lab-esp32-1", {"temperature": 22.0})
+    ctx = TaskContext(
+        task_fsm=TaskFSM(),
+        resource_arbiter=ResourceArbiter(),
+        workflow_run_id=6,
+        task_run_id=6004,
+        data_path="/tmp",
+        hardware_handles={
+            "experiment": experiment,
+            "ps_interfaces": {1: ps},
+            "sensor_reader": sensors,
+            "now_fn": lambda: NOW,
+        },
+    )
+    task = ApplyDetectorStateTask(
+        task_run_id=6004,
+        params={"detector_names": ["TestDet"], "target_state": "on"},
+    )
+
+    result = await task.execute(ctx)
+
+    assert result["success"] is True, result
+    assert ps.connect_calls == 1
+    assert ps.disconnect_calls == 1
+    assert ps._vset[1] == pytest.approx(520.0)
+
+
+class _RampTripPS(SimCaenPS):
+    def read_status(self, slot, channel):
+        idx = slot * 8 + channel
+        if self._vset[idx] >= 400.0 and not self._tripped[idx]:
+            self.inject_trip(slot, channel)
+        return super().read_status(slot, channel)
+
+
+@pytest.mark.asyncio
+async def test_apply_state_ramp_trip_fails(monkeypatch):
+    detector, channels, experiment = _apply_state_setup()
+    monkeypatch.setattr(
+        "daq.core.db.get_session",
+        lambda: _FakeDBSession(detector, channels),
+    )
+    ps = _RampTripPS(n_channels=8, svmax=3000.0, ramp_rate=50000.0)
+    ctx = TaskContext(
+        task_fsm=TaskFSM(),
+        resource_arbiter=ResourceArbiter(),
+        workflow_run_id=6,
+        task_run_id=6005,
+        data_path="/tmp",
+        hardware_handles={
+            "experiment": experiment,
+            "ps_interfaces": {1: ps},
+        },
+    )
+    task = ApplyDetectorStateTask(
+        task_run_id=6005,
+        params={"detector_names": ["TestDet"], "target_state": "on"},
+    )
+
+    result = await task.execute(ctx)
+
+    assert result["success"] is False
+    assert "tripped" in result["error"]
+
+
+class _FlakyPS(SimCaenPS):
+    """Raises one transient CAEN error while the powered channel ramps."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._failed = False
+
+    def read_status(self, slot, channel):
+        idx = slot * 8 + channel
+        if self._is_on[idx] and not self._failed and self._vset[idx] >= 400.0:
+            self._failed = True
+            raise hv.Error(
+                "transient", hv.Error.Code.COMMUNICATIONERROR.value, "CAENHV_GetChParam"
+            )
+        return super().read_status(slot, channel)
+
+
+@pytest.mark.asyncio
+async def test_apply_state_retries_transient_caen_error(monkeypatch):
+    detector, channels, experiment = _apply_state_setup()
+    monkeypatch.setattr(
+        "daq.core.db.get_session",
+        lambda: _FakeDBSession(detector, channels),
+    )
+    ps = _FlakyPS(n_channels=8, svmax=3000.0, ramp_rate=50000.0)
+    ctx = TaskContext(
+        task_fsm=TaskFSM(),
+        resource_arbiter=ResourceArbiter(),
+        workflow_run_id=6,
+        task_run_id=6006,
+        data_path="/tmp",
+        hardware_handles={
+            "experiment": experiment,
+            "ps_interfaces": {1: ps},
+        },
+    )
+    task = ApplyDetectorStateTask(
+        task_run_id=6006,
+        params={"detector_names": ["TestDet"], "target_state": "on"},
+    )
+
+    result = await task.execute(ctx)
+
+    assert result["success"] is True, result
+    assert ps._failed is True

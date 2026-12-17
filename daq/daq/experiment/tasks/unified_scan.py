@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from ..tasks import Task, TaskContext
 from ..scanner import ExperimentScanner, HVTripError
+from ...hardware.power import ps_sessions
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +114,8 @@ class UnifiedScanTask(Task):
 
             context.task_fsm.wait()
             context.task_fsm.acquire()
-            path = await scanner.run(params.voltage_points)
+            with ps_sessions(ps_interfaces):
+                path = await scanner.run(params.voltage_points)
             if scanner.stopped:
                 context.task_fsm.stop()
                 return {

@@ -12,7 +12,9 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
+from ..scanner import HVTripError
 from ..tasks import Task, TaskContext
+from ...hardware.power import is_transient_hv_error
 
 _LOG = logging.getLogger("daq.experiment.apply_state")
 
@@ -61,6 +63,7 @@ class ApplyDetectorStateTask(Task):
         if not context.task_fsm.configure():
             raise RuntimeError(f"Cannot transition to CONFIGURING from {context.task_fsm.state}")
 
+        ps_connections = []
         try:
             # Get experiment definition
             experiment = context.hardware_handles.get("experiment")
@@ -132,6 +135,11 @@ class ApplyDetectorStateTask(Task):
                             ps.password,
                         )
 
+            # Hold one CAEN login per power supply for the whole operation.
+            for ps_iface in ps_interfaces.values():
+                ps_iface.connect()
+                ps_connections.append(ps_iface)
+
             resolved_hv = {}
             if params.target_state == "on":
                 resolved_hv = await self._resolve_hv_correction(
@@ -184,7 +192,6 @@ class ApplyDetectorStateTask(Task):
             for ps_id, slot, channel, voltage, kind in voltage_commands:
                 ps_iface = ps_interfaces[ps_id]
                 try:
-                    ps_iface.connect()
                     ps_iface.set_voltage(slot, channel, voltage)
                     _LOG.info(
                         "Set %s PS%d ch%d/%d to %.1fV",
@@ -197,8 +204,6 @@ class ApplyDetectorStateTask(Task):
                         "success": False,
                         "error": f"Failed to set voltage on PS{ps_id} ch{slot}/{channel}: {e}",
                     }
-                finally:
-                    ps_iface.disconnect()
 
             # STEP 2: Power ON or OFF all channels (triggers ramping)
             if params.target_state in ["on", "standby"]:
@@ -206,8 +211,6 @@ class ApplyDetectorStateTask(Task):
                 for ps_id, slot, channel in power_on_commands:
                     ps_iface = ps_interfaces[ps_id]
                     try:
-                        ps_iface.connect()
-                        
                         # Safety check: verify Pw status if requested
                         if params.check_pwr_on:
                             try:
@@ -225,8 +228,6 @@ class ApplyDetectorStateTask(Task):
                             "success": False,
                             "error": f"Failed to power on PS{ps_id} ch{slot}/{channel}: {e}",
                         }
-                    finally:
-                        ps_iface.disconnect()
 
             elif params.target_state == "off":
                 # For "off", we wait for ramps first, then power off
@@ -242,7 +243,6 @@ class ApplyDetectorStateTask(Task):
                 for ps_id, slot, channel in power_off_commands:
                     ps_iface = ps_interfaces[ps_id]
                     try:
-                        ps_iface.connect()
                         ps_iface.power_off(slot, channel)
                         _LOG.info("Powered OFF PS%d ch%d/%d", ps_id, slot, channel)
                     except Exception as e:
@@ -250,10 +250,8 @@ class ApplyDetectorStateTask(Task):
                         context.task_fsm.fail(str(e))
                         return {
                             "success": False,
-                            "error": f"Failed to power off PS{ps_id} ch{slot}/{channel}: {e}",
+                            "error": f"Failed to power off on PS{ps_id} ch{slot}/{channel}: {e}",
                         }
-                    finally:
-                        ps_iface.disconnect()
 
             # STEP 3: Wait for all ramps (for "on" and "standby" states)
             if params.target_state in ["on", "standby"]:
@@ -278,6 +276,9 @@ class ApplyDetectorStateTask(Task):
             _LOG.exception("Apply detector state task failed: %s", e)
             context.task_fsm.fail(str(e))
             return {"success": False, "error": str(e)}
+        finally:
+            for ps_iface in reversed(ps_connections):
+                ps_iface.disconnect()
 
     async def _resolve_hv_correction(
         self,
@@ -422,40 +423,22 @@ class ApplyDetectorStateTask(Task):
                 
                 ps_iface = ps_interfaces[ps_id]
                 try:
-                    ps_iface.connect()
-                    
+                    if (
+                        "device" in getattr(ps_iface, "__dict__", {})
+                        and ps_iface.device is None
+                    ):
+                        ps_iface.connect()
                     # Read current status
                     hw_status = ps_iface.read_status(slot, channel)
                     vmon = ps_iface.read_voltage(slot, channel)
-                    
-                    # Check for trip
-                    if hw_status.get("tripped", False):
-                        raise RuntimeError(
-                            f"Channel PS{ps_id} ch{slot}/{channel} tripped during ramp"
-                        )
-                    
-                    # Check if ramping
-                    is_ramping = hw_status.get("ramping_up", False) or hw_status.get("ramping_down", False)
-                    
-                    # Check if at target
-                    if not is_ramping and abs(vmon - target_v) <= tolerance:
-                        status["complete"] = True
-                    else:
-                        all_complete = False
-                        incomplete_channels.append({
-                            "ps_id": ps_id,
-                            "slot": slot,
-                            "channel": channel,
-                            "vmon": vmon,
-                            "target": target_v,
-                        })
-                    
-                except RuntimeError:
-                    # Re-raise trip errors
-                    raise
                 except Exception as e:
-                    _LOG.error("Failed to read status for PS%d ch%d/%d: %s", ps_id, slot, channel, e)
-                    # Don't fail immediately - might be transient error
+                    if not is_transient_hv_error(e):
+                        raise
+                    _LOG.warning(
+                        "CAEN HV read failed for PS%d ch%d/%d, reconnecting: %s",
+                        ps_id, slot, channel, e,
+                    )
+                    ps_iface.disconnect()
                     all_complete = False
                     incomplete_channels.append({
                         "ps_id": ps_id,
@@ -463,8 +446,34 @@ class ApplyDetectorStateTask(Task):
                         "channel": channel,
                         "error": str(e),
                     })
-                finally:
-                    ps_iface.disconnect()
+                    continue
+
+                # Check for trip
+                if (
+                    hw_status.get("tripped", False)
+                    or hw_status.get("overcurrent", False)
+                    or hw_status.get("overvoltage", False)
+                    or hw_status.get("external_trip", False)
+                ):
+                    raise HVTripError(
+                        f"Channel PS{ps_id} ch{slot}/{channel} tripped during ramp"
+                    )
+
+                # Check if ramping
+                is_ramping = hw_status.get("ramping_up", False) or hw_status.get("ramping_down", False)
+
+                # Check if at target
+                if not is_ramping and abs(vmon - target_v) <= tolerance:
+                    status["complete"] = True
+                else:
+                    all_complete = False
+                    incomplete_channels.append({
+                        "ps_id": ps_id,
+                        "slot": slot,
+                        "channel": channel,
+                        "vmon": vmon,
+                        "target": target_v,
+                    })
             
             if all_complete:
                 _LOG.info("All %d channels completed ramp", len(channel_status))

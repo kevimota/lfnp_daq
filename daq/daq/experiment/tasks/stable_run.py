@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from ..stable_run import StableRunScanner
 from ..tasks import Task, TaskContext
+from ...hardware.power import ps_sessions
 from .hardware_init import (
     init_correction_channels,
     init_digitizers,
@@ -135,7 +136,8 @@ class StableRunTask(Task):
 
             context.task_fsm.wait()
             context.task_fsm.acquire()
-            last_path = await scanner.run()
+            with ps_sessions(ps_interfaces):
+                last_path = await scanner.run()
             manifest = scanner.manifest.data if scanner.manifest else {}
             chunks = [str(path) for path in scanner.chunk_paths]
             manifest_path = (

@@ -22,6 +22,7 @@ import numpy as np
 import uproot
 
 from .env_correction import EnvCorrectionController
+from ..hardware.power import ps_session
 
 if TYPE_CHECKING:
     from ..hardware.power import CaenPSInterface
@@ -179,18 +180,18 @@ class HVMonitor:
         for ps_id, slot, channel in self.channels:
             ps_iface = self.ps_interfaces[ps_id]
             try:
-                ps_iface.connect()
-                if hasattr(ps_iface, "read_channel_state"):
-                    state = ps_iface.read_channel_state(slot, channel)
-                    status = state.get("status_raw", state)
-                    vset = self._setpoints.get((ps_id, slot, channel), state.get("vset", 0.0))
-                    vmon = state.get("vmon", 0.0)
-                    imon = state.get("imon", 0.0)
-                else:
-                    status = ps_iface.read_status(slot, channel)
-                    vset = self._setpoints.get((ps_id, slot, channel), 0.0)
-                    vmon = ps_iface.read_voltage(slot, channel)
-                    imon = ps_iface.read_current(slot, channel)
+                with ps_session(ps_iface):
+                    if hasattr(ps_iface, "read_channel_state"):
+                        state = ps_iface.read_channel_state(slot, channel)
+                        status = state.get("status_raw", state)
+                        vset = self._setpoints.get((ps_id, slot, channel), state.get("vset", 0.0))
+                        vmon = state.get("vmon", 0.0)
+                        imon = state.get("imon", 0.0)
+                    else:
+                        status = ps_iface.read_status(slot, channel)
+                        vset = self._setpoints.get((ps_id, slot, channel), 0.0)
+                        vmon = ps_iface.read_voltage(slot, channel)
+                        imon = ps_iface.read_current(slot, channel)
                 channels.append({
                     "ps_id": ps_id,
                     "slot": slot,
@@ -207,7 +208,7 @@ class HVMonitor:
                 })
             except Exception as exc:
                 _LOG.warning("HV poll failed on PS%d ch%d/%d: %s", ps_id, slot, channel, exc)
-            finally:
+                # Drop the session so the next poll reconnects a dead link.
                 ps_iface.disconnect()
         self._snapshot = {
             "timestamp_ms": int(time.time() * 1000),
@@ -690,32 +691,24 @@ class ExperimentScanner:
             key = (ps_id, slot, channel)
             target = float((targets or {}).get(key, voltage))
             ps_iface = self.ps_interfaces[ps_id]
-            ps_iface.connect()
-            try:
+            with ps_session(ps_iface):
                 ps_iface.set_voltage(slot, channel, target)
                 ps_iface.power_on(slot, channel)
-                self.hv_monitor.set_setpoint(ps_id, slot, channel, target)
-                self._saved_setpoints[key] = target
-            finally:
-                ps_iface.disconnect()
+            self.hv_monitor.set_setpoint(ps_id, slot, channel, target)
+            self._saved_setpoints[key] = target
 
     def _leave_hv_safe(self) -> None:
         """Best-effort ramp to zero and power off on abort/stop."""
         for ps_id, slot, channel in self.hv_monitor.channels:
             ps_iface = self.ps_interfaces[ps_id]
             try:
-                ps_iface.connect()
-                ps_iface.set_voltage(slot, channel, 0.0)
-                ps_iface.power_off(slot, channel)
+                with ps_session(ps_iface):
+                    ps_iface.set_voltage(slot, channel, 0.0)
+                    ps_iface.power_off(slot, channel)
                 self.hv_monitor.set_setpoint(ps_id, slot, channel, 0.0)
                 self._saved_setpoints[(ps_id, slot, channel)] = 0.0
             except Exception as exc:
                 _LOG.warning("HV safe shutdown failed on PS%d ch%d/%d: %s", ps_id, slot, channel, exc)
-            finally:
-                try:
-                    ps_iface.disconnect()
-                except Exception:
-                    pass
 
     async def _wait_for_ramp(
         self,
@@ -731,8 +724,7 @@ class ExperimentScanner:
                 key = (ps_id, slot, channel)
                 target = float((targets or {}).get(key, target_voltage))
                 ps_iface = self.ps_interfaces[ps_id]
-                ps_iface.connect()
-                try:
+                with ps_session(ps_iface):
                     status = ps_iface.read_status(slot, channel)
                     if (
                         status.get("tripped")
@@ -743,8 +735,6 @@ class ExperimentScanner:
                             f"PS{ps_id} ch{slot}/{channel} tripped during ramp"
                         )
                     vmon = ps_iface.read_voltage(slot, channel)
-                finally:
-                    ps_iface.disconnect()
                 if status.get("ramping_up") or status.get("ramping_down"):
                     all_settled = False
                 elif abs(vmon - target) > self.ramp_tolerance_v:

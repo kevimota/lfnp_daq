@@ -33,6 +33,7 @@ from .scanner import (
     _records_to_columns,
     _string_list,
 )
+from ..hardware.power import ps_session
 
 _LOG = logging.getLogger("daq.experiment.stable_run")
 
@@ -583,13 +584,10 @@ class StableRunScanner(ExperimentScanner):
             ps_id, slot, channel = key
             ps_iface = self.ps_interfaces[ps_id]
             voltage = self._saved_setpoints.get(key, 0.0)
-            ps_iface.connect()
-            try:
+            with ps_session(ps_iface):
                 ps_iface.set_voltage(slot, channel, voltage)
                 ps_iface.power_on(slot, channel)
-                self.hv_monitor.set_setpoint(ps_id, slot, channel, voltage)
-            finally:
-                ps_iface.disconnect()
+            self.hv_monitor.set_setpoint(ps_id, slot, channel, voltage)
         await self._wait_for_saved_setpoints()
 
     async def _wait_for_saved_setpoints(self) -> None:
@@ -603,8 +601,7 @@ class StableRunScanner(ExperimentScanner):
             for key in self.hv_monitor.channels:
                 ps_id, slot, channel = key
                 ps_iface = self.ps_interfaces[ps_id]
-                ps_iface.connect()
-                try:
+                with ps_session(ps_iface):
                     status = ps_iface.read_status(slot, channel)
                     if (
                         status.get("tripped")
@@ -615,8 +612,6 @@ class StableRunScanner(ExperimentScanner):
                             f"PS{ps_id} ch{slot}/{channel} tripped during ramp"
                         )
                     vmon = ps_iface.read_voltage(slot, channel)
-                finally:
-                    ps_iface.disconnect()
                 target = self._saved_setpoints.get(key, 0.0)
                 if status.get("ramping_up") or status.get("ramping_down"):
                     all_settled = False
@@ -792,10 +787,16 @@ class StableRunScanner(ExperimentScanner):
 
             if self.task_fsm.state == TaskState.ACQUIRING:
                 self.task_fsm.pause()
+        # Release CAEN sessions while paused: a calibration break may use the
+        # same hardware.  The outer ps_sessions scope reconnects on resume.
+        for ps_iface in self.ps_interfaces.values():
+            ps_iface.disconnect()
         while self._pause_requested and not self._stop_requested:
             await self._resume_event.wait()
         if self._stop_requested:
             return
+        for ps_iface in self.ps_interfaces.values():
+            ps_iface.connect()
         if self._disk_pause:
             self._disk_pause = False
         if self.task_fsm is not None:
