@@ -19,11 +19,15 @@ SessionDep = Annotated[Session, Depends(get_db)]
 
 
 def init_db(session: Session) -> None:
+    from sqlalchemy import inspect
     from sqlmodel import SQLModel
 
-    # Schema changes are owned by Alembic (see prestart.py). create_all is kept
-    # as a safety net so a database without migrations still gets new tables.
-    SQLModel.metadata.create_all(engine)
+    # Schema changes are owned by Alembic (see prestart.py). create_all is only
+    # a safety net for a database that has no migrations yet: on a managed
+    # database it would create tables ahead of Alembic and make the matching
+    # migration fail with DuplicateTable.
+    if not inspect(engine).has_table("alembic_version"):
+        SQLModel.metadata.create_all(engine)
 
     user = session.exec(
         select(User).where(User.username == config.FIRST_SUPERUSER)
