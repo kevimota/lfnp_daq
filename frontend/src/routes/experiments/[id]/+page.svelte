@@ -8,6 +8,7 @@
 	import { formatApiError } from '$lib/apiError';
 	import DefinitionEditor from '$lib/components/experiments/DefinitionEditor.svelte';
 	import WorkflowBuilder from '$lib/components/experiments/WorkflowBuilder.svelte';
+	import RunDetails from '$lib/components/experiments/RunDetails.svelte';
 	import ResultChart from '$lib/components/experiments/ResultChart.svelte';
 	import { userInfo } from '$lib/auth';
 
@@ -44,12 +45,8 @@
 	let pollError: string | null = $state(null);
 
 	// Run details (files + log)
-	let runDetailId: number | null = $state(null);
-	let runDetailTab: 'files' | 'log' = $state('files');
-	let runFiles: { name: string; size: number }[] = $state([]);
-	let runLog = $state('');
-	let runDetailError: string | null = $state(null);
-	let runDetailTimer: ReturnType<typeof setInterval> | undefined;
+	let detailRun: any = $state(null);
+	let dashboardDetails = $state(false);
 
 	const selectedRun = $derived(runs.find((r) => r.id === selectedRunId) ?? runs.find((r) => r.live) ?? runs[0] ?? null);
 
@@ -134,68 +131,12 @@
 		if (!ws && runs.some((r: any) => r.live)) connectWs();
 	}
 
-	const TERMINAL_RUN_STATUSES = ['completed', 'stopped', 'failed', 'tripped', 'needs_operator'];
-
-	async function openRunDetails(run: any) {
-		runDetailId = run.id;
-		runFiles = [];
-		runLog = '';
-		runDetailError = null;
-		await refreshRunDetails();
-		if (runDetailTimer) clearInterval(runDetailTimer);
-		runDetailTimer = undefined;
-		if (!TERMINAL_RUN_STATUSES.includes(run.effective_status)) {
-			runDetailTimer = setInterval(refreshRunDetails, 3000);
-		}
-	}
-
-	async function refreshRunDetails() {
-		if (runDetailId === null) return;
-		try {
-			if (runDetailTab === 'files') {
-				const { data } = await api.get(`/experiments/${experimentId}/workflow-runs/${runDetailId}/files`);
-				runFiles = data;
-			} else {
-				const { data } = await api.get(`/experiments/${experimentId}/workflow-runs/${runDetailId}/log`, { responseType: 'text' });
-				runLog = data || '';
-			}
-			runDetailError = null;
-		} catch (err) {
-			runDetailError = formatApiError(err, 'Failed to load run details');
-		}
+	function openRunDetails(run: any) {
+		detailRun = run;
 	}
 
 	function closeRunDetails() {
-		runDetailId = null;
-		if (runDetailTimer) {
-			clearInterval(runDetailTimer);
-			runDetailTimer = undefined;
-		}
-	}
-
-	function selectRunDetailTab(next: 'files' | 'log') {
-		runDetailTab = next;
-		refreshRunDetails();
-	}
-
-	function formatSize(bytes: number): string {
-		if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toFixed(1)} GB`;
-		if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`;
-		if (bytes >= 1 << 10) return `${(bytes / (1 << 10)).toFixed(1)} KB`;
-		return `${bytes} B`;
-	}
-
-	function downloadRunFile(name: string) {
-		const token = localStorage.getItem('access_token');
-		const encoded = name.split('/').map(encodeURIComponent).join('/');
-		const a = document.createElement('a');
-		a.href = `${apiBase()}/experiments/${experimentId}/workflow-runs/${runDetailId}/files/${encoded}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
-		a.download = name.split('/').pop() ?? name;
-		a.target = '_blank';
-		a.rel = 'noopener';
-		document.body.appendChild(a);
-		a.click();
-		a.remove();
+		detailRun = null;
 	}
 
 	function scheduleWsReconnect() {
@@ -726,7 +667,6 @@ exp = Experiment(name="${name}", description="")
 		destroyed = true;
 		if (pollTimer) clearInterval(pollTimer);
 		if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
-		if (runDetailTimer) clearInterval(runDetailTimer);
 		stopJobPolling();
 		ws?.close();
 	});
@@ -829,6 +769,21 @@ exp = Experiment(name="${name}", description="")
 								{#if lastAdjustment.dry_run}<span class="badge badge-warning badge-sm ml-1">dry-run</span>{/if}
 								<span class="badge badge-outline badge-sm ml-1">{lastAdjustment.status}</span>
 							</p>
+						{/if}
+						{#if selectedRun}
+							<button class="btn btn-sm btn-ghost self-start" onclick={() => (dashboardDetails = !dashboardDetails)}>
+								{dashboardDetails ? 'Hide' : 'Show'} logs &amp; files
+							</button>
+							{#if dashboardDetails}
+								{#key selectedRun.id}
+									<RunDetails
+										experimentId={experimentId}
+										run={selectedRun}
+										initialTab="log"
+										onclose={() => (dashboardDetails = false)}
+									/>
+								{/key}
+							{/if}
 						{/if}
 					</div>
 				</div>
@@ -1057,39 +1012,11 @@ exp = Experiment(name="${name}", description="")
 							</tbody>
 						</table>
 					</div>
-					{#if runDetailId !== null}
-						<div class="card mt-3 bg-base-200">
-							<div class="card-body gap-2">
-								<div class="flex items-center gap-2">
-									<h3 class="font-semibold">Run #{runDetailId}</h3>
-									<div role="tablist" class="tabs tabs-boxed tabs-sm">
-										<button role="tab" class="tab" class:tab-active={runDetailTab === 'files'} onclick={() => selectRunDetailTab('files')}>Files</button>
-										<button role="tab" class="tab" class:tab-active={runDetailTab === 'log'} onclick={() => selectRunDetailTab('log')}>Log</button>
-									</div>
-									<button class="btn btn-ghost btn-xs ml-auto" onclick={closeRunDetails}>✕</button>
-								</div>
-								{#if runDetailError}<div class="alert alert-error">{runDetailError}</div>{/if}
-								{#if runDetailTab === 'files'}
-									{#if runFiles.length}
-										<table class="table-zebra table table-xs">
-											<thead><tr><th>File</th><th>Size</th><th></th></tr></thead>
-											<tbody>
-												{#each runFiles as file (file.name)}
-													<tr>
-														<td class="break-all font-mono text-xs">{file.name}</td>
-														<td class="whitespace-nowrap">{formatSize(file.size)}</td>
-														<td><button class="btn btn-xs" onclick={() => downloadRunFile(file.name)}>Download</button></td>
-													</tr>
-												{/each}
-											</tbody>
-										</table>
-									{:else}
-										<p class="text-sm opacity-60">No files yet.</p>
-									{/if}
-								{:else}
-									<pre class="max-h-80 overflow-auto whitespace-pre-wrap rounded-box bg-base-300 p-2 font-mono text-xs">{runLog || 'No log yet.'}</pre>
-								{/if}
-							</div>
+					{#if detailRun}
+						<div class="mt-3">
+							{#key detailRun.id}
+								<RunDetails experimentId={experimentId} run={detailRun} onclose={closeRunDetails} />
+							{/key}
 						</div>
 					{/if}
 				</div>
