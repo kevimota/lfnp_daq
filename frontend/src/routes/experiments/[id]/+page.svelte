@@ -39,6 +39,7 @@
 	let ws: WebSocket | null = null;
 	let wsReconnectTimer: ReturnType<typeof setTimeout> | undefined;
 	let wsRetryDelay = 3000;
+	let wsLastMessage = 0;
 	let destroyed = false;
 	let pollTimer: ReturnType<typeof setInterval> | undefined;
 	let pollInFlight = false;
@@ -128,6 +129,16 @@
 		} finally {
 			pollInFlight = false;
 		}
+		if (
+			ws &&
+			ws.readyState === WebSocket.OPEN &&
+			Date.now() - wsLastMessage > 45000
+		) {
+			// Half-open socket: no heartbeat for too long, force a reconnect.
+			const dead = ws;
+			ws = null;
+			dead.close();
+		}
 		if (!ws && runs.some((r: any) => r.live)) connectWs();
 	}
 
@@ -165,6 +176,7 @@
 			if (ws === socket) {
 				wsConnected = true;
 				wsRetryDelay = 3000;
+				wsLastMessage = Date.now();
 			}
 		};
 		socket.onclose = (event) => {
@@ -178,10 +190,22 @@
 			if (ws === socket) wsConnected = false;
 		};
 		socket.onmessage = (event) => {
+			wsLastMessage = Date.now();
 			try {
 				const msg = JSON.parse(event.data);
 				if (msg.type === 'hv_adjustment') {
 					lastAdjustment = msg;
+				} else if (msg.type === 'experiment_state') {
+					for (const wf of msg.workflows ?? []) {
+						const run = runs.find((r: any) => r.id === wf.workflow_run_id);
+						if (!run) continue;
+						run.live = {
+							...(run.live ?? {}),
+							experiment_state: wf.state,
+							task_state: wf.task_state,
+							current_task_type: wf.current_task_type
+						};
+					}
 				} else if (msg.type === 'hv_trip' || msg.type === 'trip_alert') {
 					tripMessage = msg.message ?? 'HV trip reported';
 				} else if (msg.type === 'calibration_proposed') {
