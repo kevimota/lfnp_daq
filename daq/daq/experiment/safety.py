@@ -192,6 +192,148 @@ async def relaxation_wait(
     _LOG.info("Relaxation wait complete")
 
 
+async def ramp_detectors_to_safe_state(
+    detector_names: list[str],
+    action: str,
+    *,
+    timeout: float = 300.0,
+    ps_interfaces: Optional[dict] = None,
+) -> dict:
+    """Best-effort ramp of detectors to a safe HV state (never powers on).
+
+    ``action`` is ``"standby"`` (ramp to standby values, keep power) or
+    ``"off"`` (ramp to 0 V, then power off).  Returns a summary with one
+    status per detector plus any error strings.
+    """
+    if action not in ("standby", "off"):
+        raise ValueError(f"Unsupported safe-state action: {action}")
+
+    from ..core.db import get_session, CaenPS, Detector, DetectorChannel
+    from ..hardware.power import CaenPSInterface, ps_session
+    from caen_libs._caenhvwrappertypes import SystemType, LinkType
+    from sqlmodel import select
+
+    interfaces = dict(ps_interfaces or {})
+    summary: dict = {"action": action, "detectors": {}, "errors": []}
+
+    groups: list[tuple[str, list]] = []
+    with get_session() as session:
+        for detector_name in detector_names:
+            detector = session.exec(
+                select(Detector).where(Detector.name == detector_name)
+            ).first()
+            if not detector:
+                _LOG.warning(
+                    "Safe-state ramp: detector '%s' not found, skipping",
+                    detector_name,
+                )
+                summary["detectors"][detector_name] = "missing"
+                continue
+            channels = session.exec(
+                select(DetectorChannel).where(
+                    DetectorChannel.detector_id == detector.id
+                )
+            ).all()
+            if not channels:
+                _LOG.warning(
+                    "Safe-state ramp: detector '%s' has no channels, skipping",
+                    detector_name,
+                )
+                summary["detectors"][detector_name] = "no_channels"
+                continue
+            groups.append((detector_name, channels))
+            for ch in channels:
+                ps_id = ch.power_supply_id
+                if ps_id in interfaces:
+                    continue
+                ps = session.get(CaenPS, ps_id)
+                if not ps:
+                    _LOG.warning(
+                        "Safe-state ramp: power supply %s not found, skipping",
+                        ps_id,
+                    )
+                    continue
+                interfaces[ps_id] = CaenPSInterface(
+                    SystemType(ps.system_type),
+                    LinkType(ps.link_type),
+                    ps.arg,
+                    ps.username,
+                    ps.password,
+                )
+
+    for detector_name, channels in groups:
+        ps_groups: dict[int, list] = {}
+        for ch in channels:
+            ps_groups.setdefault(ch.power_supply_id, []).append(ch)
+        detector_ok = True
+        for ps_id, ch_list in ps_groups.items():
+            ps_iface = interfaces.get(ps_id)
+            if ps_iface is None:
+                detector_ok = False
+                summary["errors"].append(f"{detector_name}: PS{ps_id} unavailable")
+                continue
+            try:
+                with ps_session(ps_iface):
+                    # HV first, then LV.
+                    for kind in ("hv", "lv"):
+                        for ch in ch_list:
+                            if ch.kind != kind:
+                                continue
+                            target = ch.standby_value if action == "standby" else 0.0
+                            ps_iface.set_voltage(ch.slot, ch.channel, target)
+                    _LOG.info(
+                        "Safe-state ramp: %s PS%d set to %s",
+                        detector_name,
+                        ps_id,
+                        action,
+                    )
+                    await _wait_channels_settled(ps_iface, ch_list, action, timeout)
+                    if action == "off":
+                        for ch in ch_list:
+                            ps_iface.power_off(ch.slot, ch.channel)
+            except Exception as exc:
+                detector_ok = False
+                _LOG.error(
+                    "Safe-state ramp failed for %s on PS%d: %s",
+                    detector_name,
+                    ps_id,
+                    exc,
+                )
+                summary["errors"].append(f"{detector_name}: {exc}")
+        summary["detectors"][detector_name] = "ok" if detector_ok else "error"
+    return summary
+
+
+async def _wait_channels_settled(
+    ps_iface: "CaenPSInterface",
+    channels: list,
+    action: str,
+    timeout: float,
+    tolerance: float = 1.0,
+) -> None:
+    """Wait until every channel stopped ramping or reached its target."""
+    deadline = time.monotonic() + timeout
+    pending = list(channels)
+    while pending and time.monotonic() < deadline:
+        still = []
+        for ch in pending:
+            target = ch.standby_value if action == "standby" else 0.0
+            status = ps_iface.read_status(ch.slot, ch.channel)
+            vmon = ps_iface.read_voltage(ch.slot, ch.channel)
+            ramping = status.get("ramping_up") or status.get("ramping_down")
+            if ramping or abs(vmon - target) > tolerance:
+                still.append(ch)
+        pending = still
+        if pending:
+            await asyncio.sleep(0.5)
+    if pending:
+        _LOG.warning(
+            "Safe-state ramp: %d channel(s) still moving after %.0fs",
+            len(pending),
+            timeout,
+        )
+
+
 async def check_all_channels_on(
     ps_interfaces: dict[int, "CaenPSInterface"],
     channels: list[dict],

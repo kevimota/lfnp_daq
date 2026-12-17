@@ -274,6 +274,9 @@ class ApplyDetectorStateTask(Task):
 
         except Exception as e:
             _LOG.exception("Apply detector state task failed: %s", e)
+            if isinstance(e, HVTripError):
+                context.task_fsm.trip(str(e))
+                return {"success": False, "tripped": True, "error": str(e)}
             context.task_fsm.fail(str(e))
             return {"success": False, "error": str(e)}
         finally:

@@ -19,6 +19,22 @@ from .tasks import Task, TaskContext, get_task_registry
 
 _LOG = logging.getLogger("daq.experiment.orchestrator")
 
+#: HV action applied when a workflow ends in a non-success state.  ``keep``
+#: leaves HV untouched; ``standby`` ramps to standby values; ``off`` ramps to
+#: 0 V and powers the channels off.
+DEFAULT_TRIP_POLICY = {"on_stop": "standby", "on_trip": "standby", "on_fail": "keep"}
+POLICY_ACTIONS = ("standby", "off", "keep")
+
+
+def normalize_trip_policy(policy: Optional[dict] = None) -> dict[str, str]:
+    """Fill defaults and drop unknown keys/actions from a stored policy."""
+    normalized = dict(DEFAULT_TRIP_POLICY)
+    for key in DEFAULT_TRIP_POLICY:
+        action = (policy or {}).get(key)
+        if action in POLICY_ACTIONS:
+            normalized[key] = action
+    return normalized
+
 
 class WorkflowContext:
     """Runtime context for an active workflow run."""
@@ -36,6 +52,7 @@ class WorkflowContext:
         persist: bool = False,
         trigger_source: str = "manual",
         notifier: Any = None,
+        trip_policy: Optional[dict] = None,
     ):
         self.experiment_id = experiment_id
         self.workflow_run_id = workflow_run_id
@@ -44,6 +61,7 @@ class WorkflowContext:
         self.persist = persist
         self.trigger_source = trigger_source
         self.notifier = notifier if notifier is not None else NotificationService()
+        self.trip_policy = normalize_trip_policy(trip_policy)
         self.tasks = tasks
         self.data_path = data_path
         self.experiment = experiment
@@ -95,6 +113,7 @@ class WorkflowOrchestrator:
         persist: bool = False,
         trigger_source: str = "manual",
         notifier: Any = None,
+        trip_policy: Optional[dict] = None,
     ) -> WorkflowContext:
         """Start a new workflow run."""
         if workflow_run_id in self._workflows:
@@ -126,6 +145,7 @@ class WorkflowOrchestrator:
             persist=persist,
             trigger_source=trigger_source,
             notifier=notifier if notifier is not None else self._notifier,
+            trip_policy=trip_policy,
         )
         if persist:
             db_log.workflow_run_started(
@@ -245,6 +265,7 @@ class WorkflowOrchestrator:
         trigger_source: str = "schedule",
         pause_timeout_seconds: float = 60.0,
         reacquire_timeout_seconds: float = 60.0,
+        trip_policy: Optional[dict] = None,
     ) -> dict:
         """Calibration break: pause a stable_run, run calibration, resume it.
 
@@ -296,6 +317,7 @@ class WorkflowOrchestrator:
                 workflow_id=workflow_id,
                 persist=persist,
                 trigger_source=trigger_source,
+                trip_policy=trip_policy,
             )
             if calib_ctx.task_task is not None:
                 await calib_ctx.task_task
@@ -465,6 +487,13 @@ class WorkflowOrchestrator:
             ctx.error = str(e)
 
         finally:
+            try:
+                await self._apply_end_policy(ctx)
+            except Exception:
+                _LOG.exception(
+                    "Workflow %d: failed to apply HV end policy",
+                    ctx.workflow_run_id,
+                )
             ctx.stopped_at = datetime.now(UTC)
             if ctx.persist and ctx.experiment_fsm.state != ExperimentState.NEEDS_OPERATOR:
                 final_status = {
@@ -479,6 +508,55 @@ class WorkflowOrchestrator:
             self._arbiter.release_all(ctx.workflow_run_id)
             # Remove from active workflows
             self._workflows.pop(ctx.workflow_run_id, None)
+
+    async def _apply_end_policy(self, ctx: WorkflowContext) -> None:
+        """Ramp HV to the configured safe state after a stop, trip or failure."""
+        state = ctx.experiment_fsm.state
+        if state == ExperimentState.TRIPPED:
+            action = ctx.trip_policy["on_trip"]
+        elif state in (ExperimentState.STOPPING, ExperimentState.STOPPED):
+            action = ctx.trip_policy["on_stop"]
+        elif state == ExperimentState.FAILED:
+            action = ctx.trip_policy["on_fail"]
+        else:
+            return
+        if action == "keep":
+            return
+        experiment = ctx.experiment
+        detector_names = [
+            det.name for det in getattr(experiment, "detectors", []) if det.name
+        ]
+        if not detector_names:
+            _LOG.warning(
+                "Workflow %d: HV policy '%s' requested but no detectors are known",
+                ctx.workflow_run_id,
+                action,
+            )
+            return
+
+        _LOG.info(
+            "Workflow %d ended in %s: applying HV policy '%s' to %s",
+            ctx.workflow_run_id,
+            state.value,
+            action,
+            detector_names,
+        )
+        from .safety import ramp_detectors_to_safe_state
+
+        result = await ramp_detectors_to_safe_state(
+            detector_names,
+            action,
+            ps_interfaces=ctx.hardware_handles.get("ps_interfaces"),
+        )
+        if result["errors"]:
+            await self._notify(
+                ctx,
+                WARNING,
+                "HV safe state incomplete",
+                f"Workflow {ctx.workflow_run_id} ended in {state.value}; "
+                f"some channels could not be ramped to {action}: "
+                + "; ".join(result["errors"]),
+            )
 
 
 # Global orchestrator instance

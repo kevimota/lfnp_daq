@@ -662,3 +662,38 @@ async def test_calibration_break_pauses_and_resumes_stable_run():
         subjects = [subject for _, _, subject in notifier.calls]
         assert "Calibration break started" in subjects
         assert "Calibration break finished" in subjects
+
+
+@pytest.mark.asyncio
+async def test_end_policy_applies_hv_action_on_stop(monkeypatch):
+    calls = []
+
+    async def fake_ramp(detector_names, action, **kwargs):
+        calls.append((list(detector_names), action))
+        return {"action": action, "detectors": {}, "errors": []}
+
+    monkeypatch.setattr("daq.experiment.safety.ramp_detectors_to_safe_state", fake_ramp)
+
+    async def run_policy(policy, run_id):
+        experiment = Experiment(name="PolicyExp")
+        experiment.add_detector(DetectorRef(name="TestDet"))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            orchestrator = WorkflowOrchestrator(data_path=tmpdir, notifier=_FakeNotifier())
+            ctx = orchestrator.start_workflow(
+                experiment_id=1, workflow_run_id=run_id, definition_version_id=1,
+                tasks=[{"type": "wait", "params": {"duration_seconds": 30}}],
+                experiment=experiment,
+                trip_policy=policy,
+            )
+            for _ in range(300):
+                if ctx.task_fsm.state == TaskState.WAITING:
+                    break
+                await asyncio.sleep(0.01)
+            assert ctx.task_fsm.state == TaskState.WAITING
+            orchestrator.stop_workflow(run_id)
+            await asyncio.wait_for(ctx.task_task, timeout=10)
+
+    await run_policy({"on_stop": "standby"}, 201)
+    await run_policy({"on_stop": "keep"}, 202)
+
+    assert calls == [(["TestDet"], "standby")]

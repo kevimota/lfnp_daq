@@ -176,6 +176,7 @@ async def start_workflow(req: StartRequest):
             workflow_id=req.workflow_id,
             persist=True,
             trigger_source="api",
+            trip_policy=req.trip_policy,
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc))

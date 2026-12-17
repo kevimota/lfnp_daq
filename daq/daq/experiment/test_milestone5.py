@@ -1167,6 +1167,7 @@ async def test_apply_state_ramp_trip_fails(monkeypatch):
     result = await task.execute(ctx)
 
     assert result["success"] is False
+    assert result.get("tripped") is True
     assert "tripped" in result["error"]
 
 

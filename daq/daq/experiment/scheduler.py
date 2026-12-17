@@ -242,6 +242,7 @@ class WorkflowScheduler:
                                 workflow_id=workflow.id,
                                 persist=True,
                                 trigger_source="schedule",
+                                trip_policy=workflow.trip_policy_json or {},
                             )
                         )
                         self._background.add(task)
@@ -281,6 +282,7 @@ class WorkflowScheduler:
                             workflow_id=workflow.id,
                             persist=True,
                             trigger_source="schedule",
+                            trip_policy=workflow.trip_policy_json or {},
                         )
                         started += 1
                     except ValueError as exc:
