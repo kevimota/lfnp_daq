@@ -35,6 +35,7 @@
 	let tripMessage: string | null = $state(null);
 	let ws: WebSocket | null = null;
 	let wsReconnectTimer: ReturnType<typeof setTimeout> | undefined;
+	let wsRetryDelay = 3000;
 	let destroyed = false;
 	let pollTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -97,14 +98,17 @@
 	async function pollDashboard() {
 		await fetchRuns();
 		await fetchDetectorStatuses();
+		if (!ws && runs.some((r: any) => r.live)) connectWs();
 	}
 
 	function scheduleWsReconnect() {
 		if (destroyed || wsReconnectTimer) return;
+		const delay = wsRetryDelay;
+		wsRetryDelay = Math.min(wsRetryDelay * 2, 30000);
 		wsReconnectTimer = setTimeout(() => {
 			wsReconnectTimer = undefined;
 			connectWs();
-		}, 3000);
+		}, delay);
 	}
 
 	function connectWs() {
@@ -120,13 +124,17 @@
 		const socket = new WebSocket(wsUrl);
 		ws = socket;
 		socket.onopen = () => {
-			if (ws === socket) wsConnected = true;
+			if (ws === socket) {
+				wsConnected = true;
+				wsRetryDelay = 3000;
+			}
 		};
-		socket.onclose = () => {
+		socket.onclose = (event) => {
 			if (ws !== socket) return;
 			wsConnected = false;
 			ws = null;
-			scheduleWsReconnect();
+			// 4404 = no active workflow in the DAQ; idle, not a failure.
+			if (event.code !== 4404) scheduleWsReconnect();
 		};
 		socket.onerror = () => {
 			if (ws === socket) wsConnected = false;
@@ -505,11 +513,12 @@ exp = Experiment(name="${name}", description="")
 		}
 	}
 
-	async function updateMemberRole(userId: string, role: string) {
+	async function updateMemberRole(userId: string, role: string, select: HTMLSelectElement) {
 		try {
 			await api.put(`/experiments/${experimentId}/members/${userId}`, { role });
 			await Promise.all([fetchMembers(), fetchMemberCandidates()]);
 		} catch (err) {
+			select.value = members.find((m: any) => m.user_id === userId)?.role ?? '';
 			toast.error(formatApiError(err, 'Failed to update member'));
 		}
 	}
@@ -947,7 +956,7 @@ exp = Experiment(name="${name}", description="")
 										<div class="font-mono text-[10px] opacity-40">{member.user_id}</div>
 									</td>
 									<td>
-										<select class="select select-bordered select-xs" value={member.role} onchange={(e) => updateMemberRole(member.user_id, (e.target as HTMLSelectElement).value)}>
+										<select class="select select-bordered select-xs" value={member.role} onchange={(e) => updateMemberRole(member.user_id, e.currentTarget.value, e.currentTarget)}>
 											<option value="owner">owner</option>
 											<option value="editor">editor</option>
 											<option value="operator">operator</option>
