@@ -209,6 +209,7 @@
 	// ── Definition tab ────────────────────────────────────────────
 	let editorValue = $state('');
 	let selectedVersionId = $state<number | null>(null);
+	let definitionInitialized = false;
 	let preview: any = $state(null);
 	let previewError: string | null = $state(null);
 	let previewSeq = 0;
@@ -235,13 +236,22 @@ exp = Experiment(name="${name}", description="")
 	function startNewDefinition() {
 		selectedVersionId = null;
 		editorValue = starterTemplate();
+		definitionInitialized = true;
 	}
 
 	async function loadVersions() {
 		try {
 			const { data } = await api.get(`/experiments/${experimentId}/definitions`);
 			versions = data;
-			if (versions.length === 0 && !editorValue.trim()) editorValue = starterTemplate();
+			if (definitionInitialized) return;
+			// Open the tab on the active definition (or the newest one).
+			const target = exp?.active_definition_version_id ?? versions[0]?.id;
+			if (target) {
+				await loadVersion(target);
+			} else if (!editorValue.trim()) {
+				editorValue = starterTemplate();
+			}
+			definitionInitialized = true;
 		} catch {}
 	}
 
@@ -250,6 +260,7 @@ exp = Experiment(name="${name}", description="")
 			const { data } = await api.get(`/experiments/${experimentId}/definitions/${versionId}`);
 			selectedVersionId = versionId;
 			editorValue = data.source_py || JSON.stringify(data.canonical_json, null, 2);
+			definitionInitialized = true;
 		} catch (err) {
 			toast.error(formatApiError(err, 'Failed to load definition version'));
 		}
