@@ -29,7 +29,7 @@ from .env_correction import (
     SensorReading,
     clamp_target,
 )
-from .fsm import TaskFSM
+from .fsm import TaskFSM, TaskState
 from .scanner import ExperimentScanner, HVMonitor
 from .stable_run import StableRunScanner
 from .tasks import TaskContext
@@ -1418,3 +1418,142 @@ async def test_settle_wait_matches_detector_tolerance():
     await _wait_channels_settled(_PS(), [channel], "standby", timeout=10.0)
     # 4 V off at a 500 V target is within the detector-display tolerance.
     assert time.monotonic() - started < 2
+
+
+class _OffsetStuckPS(SimCaenPS):
+    """Simulated supply with a regulation offset and a stuck ramping bit."""
+
+    def read_status(self, slot, channel):
+        status = super().read_status(slot, channel)
+        status["ramping_down"] = True
+        return status
+
+    def read_voltage(self, slot, channel):
+        return super().read_voltage(slot, channel) + 0.5
+
+
+@pytest.mark.asyncio
+async def test_apply_state_already_at_target_completes(monkeypatch):
+    detector, channels, experiment = _apply_state_setup()
+    monkeypatch.setattr(
+        "daq.core.db.get_session",
+        lambda: _FakeDBSession(detector, channels),
+    )
+    ps = _OffsetStuckPS(n_channels=8, svmax=3000.0, ramp_rate=50000.0)
+    ps.set_voltage(0, 1, 500.0)
+    ps.power_on(0, 1)
+    ps.set_voltage(0, 2, 12.0)
+    ps.power_on(0, 2)
+    ctx = TaskContext(
+        task_fsm=TaskFSM(),
+        resource_arbiter=ResourceArbiter(),
+        workflow_run_id=6,
+        task_run_id=6010,
+        data_path="/tmp",
+        hardware_handles={"experiment": experiment, "ps_interfaces": {1: ps}},
+    )
+    task = ApplyDetectorStateTask(
+        task_run_id=6010,
+        params={
+            "detector_names": ["TestDet"],
+            "target_state": "on",
+            "ramp_timeout_seconds": 2,
+        },
+    )
+
+    started = time.monotonic()
+    result = await task.execute(ctx)
+
+    assert result["success"] is True
+    assert time.monotonic() - started < 5
+
+
+@pytest.mark.asyncio
+async def test_apply_state_stop_interrupts_ramp_wait(monkeypatch):
+    detector, channels, experiment = _apply_state_setup()
+    monkeypatch.setattr(
+        "daq.core.db.get_session",
+        lambda: _FakeDBSession(detector, channels),
+    )
+    ps = SimCaenPS(n_channels=8, svmax=3000.0, ramp_rate=50000.0)
+    ps.set_voltage(0, 1, 500.0)
+    ps.power_on(0, 1)
+    ps.set_voltage(0, 2, 12.0)
+    ps.power_on(0, 2)
+    # VMon never reaches the target, so the ramp wait would run to timeout.
+    reads = 0
+
+    def _never_reaches(slot, channel):
+        nonlocal reads
+        reads += 1
+        return 0.0
+
+    ps.read_voltage = _never_reaches
+    fsm = TaskFSM()
+    ctx = TaskContext(
+        task_fsm=fsm,
+        resource_arbiter=ResourceArbiter(),
+        workflow_run_id=6,
+        task_run_id=6011,
+        data_path="/tmp",
+        hardware_handles={"experiment": experiment, "ps_interfaces": {1: ps}},
+    )
+    task = ApplyDetectorStateTask(
+        task_run_id=6011,
+        params={
+            "detector_names": ["TestDet"],
+            "target_state": "on",
+            "ramp_timeout_seconds": 30,
+        },
+    )
+
+    run = asyncio.create_task(task.execute(ctx))
+    while reads == 0:
+        await asyncio.sleep(0.01)
+    fsm.stop()
+
+    result = await asyncio.wait_for(run, timeout=5)
+    assert result["success"] is False
+    assert result["stopped"] is True
+
+
+class _FakeNotifier:
+    def __init__(self):
+        self.calls = []
+
+    async def notify(self, experiment_id, category, subject, message):
+        self.calls.append((experiment_id, category, subject, message))
+        return True
+
+
+@pytest.mark.asyncio
+async def test_adjustment_warning_notifies():
+    notifier = _FakeNotifier()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        scanner = StableRunScanner(
+            experiment=Experiment(name="NotifyExp"),
+            ps_interfaces={},
+            vme_modules={},
+            digitizers={},
+            output_dir=Path(tmpdir),
+            trigger_mode="software",
+            run_id=1,
+            experiment_id=5,
+            notifier=notifier,
+        )
+        await scanner._record_adjustment_rows(
+            [
+                {
+                    "status": "stale_sensor_hold",
+                    "detector": "TestDet",
+                    "sensor_inputs_json": "{}",
+                }
+            ]
+        )
+        await scanner._record_adjustment_rows(
+            [{"status": "applied", "detector": "TestDet", "sensor_inputs_json": "{}"}]
+        )
+
+    # Only the warning row notifies.
+    assert len(notifier.calls) == 1
+    assert notifier.calls[0][0] == 5

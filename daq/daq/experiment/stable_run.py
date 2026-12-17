@@ -302,6 +302,7 @@ class StableRunScanner(ExperimentScanner):
         workflow_run_id: Optional[int] = None,
         persist_db: bool = False,
         notifier: Any = None,
+        experiment_id: Optional[int] = None,
     ):
         super().__init__(
             experiment=experiment,
@@ -327,6 +328,7 @@ class StableRunScanner(ExperimentScanner):
             workflow_run_id=workflow_run_id,
             persist_db=persist_db,
             notifier=notifier,
+            experiment_id=experiment_id,
         )
         self.run_id = int(self.scan_id)
         self.duration_s = duration_s

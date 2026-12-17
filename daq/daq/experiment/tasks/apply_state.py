@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from ..scanner import HVTripError
 from ..tasks import Task, TaskContext
+from ..fsm import TaskState
 from ...hardware.power import is_transient_hv_error
 
 _LOG = logging.getLogger("daq.experiment.apply_state")
@@ -206,6 +207,12 @@ class ApplyDetectorStateTask(Task):
                     }
 
             # STEP 2: Power ON or OFF all channels (triggers ramping)
+            if context.task_fsm.state in (
+                TaskState.STOPPED,
+                TaskState.FAILED,
+                TaskState.TRIPPED,
+            ):
+                return self._interrupted_result(context)
             if params.target_state in ["on", "standby"]:
                 _LOG.info("Powering ON %d channels...", len(power_on_commands))
                 for ps_id, slot, channel in power_on_commands:
@@ -228,12 +235,14 @@ class ApplyDetectorStateTask(Task):
             elif params.target_state == "off":
                 # For "off", we wait for ramps first, then power off
                 _LOG.info("Waiting for %d channels to ramp to 0V...", len(voltage_commands))
-                await self._wait_for_all_ramps(
+                completed = await self._wait_for_all_ramps(
                     ps_interfaces,
                     voltage_commands,
                     params.ramp_timeout_seconds,
                     context,
                 )
+                if not completed:
+                    return self._interrupted_result(context)
 
                 _LOG.info("Powering OFF %d channels...", len(power_off_commands))
                 for ps_id, slot, channel in power_off_commands:
@@ -252,13 +261,15 @@ class ApplyDetectorStateTask(Task):
             # STEP 3: Wait for all ramps (for "on" and "standby" states)
             if params.target_state in ["on", "standby"]:
                 _LOG.info("Waiting for %d channels to ramp...", len(voltage_commands))
-                await self._wait_for_all_ramps(
+                completed = await self._wait_for_all_ramps(
                     ps_interfaces,
                     voltage_commands,
                     params.ramp_timeout_seconds,
                     context,
                     ensure_on=True,
                 )
+                if not completed:
+                    return self._interrupted_result(context)
 
             # Transition to FINISHED
             context.task_fsm.finish()
@@ -431,21 +442,26 @@ class ApplyDetectorStateTask(Task):
         timeout: float,
         context: TaskContext,
         ensure_on: bool = False,
-    ) -> None:
+    ) -> bool:
         """Wait for all channels to ramp to their target voltages.
-        
+
         Monitors all channels in parallel. If any channel trips or fails,
-        aborts immediately and raises an exception.
-        
+        aborts immediately and raises an exception. Returns ``False`` when
+        the task was stopped or failed while waiting.
+
         Args:
             ps_interfaces: Dict mapping ps_id to CaenPSInterface
             voltage_commands: List of (ps_id, slot, channel, target_v, kind)
             timeout: Maximum time to wait for all ramps
             context: TaskContext for FSM state management
+            ensure_on: Power channels on if they are off
+
+        Returns:
+            True when every channel reached its target, False if interrupted.
         """
         start_time = asyncio.get_event_loop().time()
-        tolerance = 1.0  # 1V tolerance for "at target"
-        
+        tolerance = 1.0  # 1V floor for "at target"
+
         # Build tracking dict for all channels
         channel_status = {}
         for ps_id, slot, channel, target_v, kind in voltage_commands:
@@ -453,21 +469,33 @@ class ApplyDetectorStateTask(Task):
             channel_status[key] = {
                 "target_v": target_v,
                 "complete": False,
+                "near": 0,
                 "kind": kind,
             }
-        
+
         while True:
+            if context.task_fsm.state in (
+                TaskState.STOPPED,
+                TaskState.FAILED,
+                TaskState.TRIPPED,
+            ):
+                _LOG.info(
+                    "Ramp wait interrupted: task is %s",
+                    context.task_fsm.state.value,
+                )
+                return False
+
             elapsed = asyncio.get_event_loop().time() - start_time
             if elapsed > timeout:
                 raise TimeoutError(f"Ramp timeout after {timeout}s")
-            
+
             all_complete = True
             incomplete_channels = []
-            
+
             for key, status in channel_status.items():
                 ps_id, slot, channel = key
                 target_v = status["target_v"]
-                
+
                 ps_iface = ps_interfaces[ps_id]
                 try:
                     if (
@@ -486,6 +514,7 @@ class ApplyDetectorStateTask(Task):
                         ps_id, slot, channel, e,
                     )
                     ps_iface.disconnect()
+                    status["complete"] = False
                     all_complete = False
                     incomplete_channels.append({
                         "ps_id": ps_id,
@@ -514,6 +543,7 @@ class ApplyDetectorStateTask(Task):
                             "Power on failed for PS%d ch%d/%d during ramp wait: %s",
                             ps_id, slot, channel, exc,
                         )
+                    status["complete"] = False
                     all_complete = False
                     incomplete_channels.append({
                         "ps_id": ps_id,
@@ -523,26 +553,39 @@ class ApplyDetectorStateTask(Task):
                     })
                     continue
 
-                # Check if ramping
+                # Check if ramping at target. The tolerance matches the
+                # detector-state display: regulation offset grows with the
+                # setpoint, so a flat 1 V wrongly waits forever.
                 is_ramping = hw_status.get("ramping_up", False) or hw_status.get("ramping_down", False)
-
-                # Check if at target
-                if not is_ramping and abs(vmon - target_v) <= tolerance:
+                tolerance_v = max(tolerance, abs(target_v) * 0.10)
+                close = abs(vmon - target_v) <= tolerance_v
+                if close and not is_ramping:
                     status["complete"] = True
+                    status["near"] = 0
+                    continue
+                # The CAEN ramping bit can stick after VMon reached the
+                # target; trust two consecutive in-tolerance reads.
+                if close:
+                    status["near"] += 1
+                    if status["near"] >= 2:
+                        status["complete"] = True
+                        continue
                 else:
-                    all_complete = False
-                    incomplete_channels.append({
-                        "ps_id": ps_id,
-                        "slot": slot,
-                        "channel": channel,
-                        "vmon": vmon,
-                        "target": target_v,
-                    })
-            
+                    status["near"] = 0
+                status["complete"] = False
+                all_complete = False
+                incomplete_channels.append({
+                    "ps_id": ps_id,
+                    "slot": slot,
+                    "channel": channel,
+                    "vmon": vmon,
+                    "target": target_v,
+                })
+
             if all_complete:
                 _LOG.info("All %d channels completed ramp", len(channel_status))
-                return
-            
+                return True
+
             # Log progress every 10 seconds
             if int(elapsed) % 10 == 0:
                 _LOG.debug(
@@ -551,5 +594,15 @@ class ApplyDetectorStateTask(Task):
                     len(channel_status),
                     elapsed,
                 )
-            
+
             await asyncio.sleep(0.5)
+
+    @staticmethod
+    def _interrupted_result(context: TaskContext) -> dict:
+        """Result dict for a task that was stopped while waiting."""
+        if context.task_fsm.state == TaskState.STOPPED:
+            return {"success": False, "stopped": True, "message": "Stopped during ramp"}
+        return {
+            "success": False,
+            "error": f"Task interrupted ({context.task_fsm.state.value})",
+        }

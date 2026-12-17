@@ -448,6 +448,7 @@ class ExperimentScanner:
         workflow_run_id: Optional[int] = None,
         persist_db: bool = False,
         notifier: Any = None,
+        experiment_id: Optional[int] = None,
     ):
         if trigger_mode not in ("external", "software"):
             raise ValueError("trigger_mode must be 'external' or 'software'")
@@ -481,6 +482,7 @@ class ExperimentScanner:
         self.workflow_run_id = workflow_run_id
         self.persist_db = persist_db
         self.notifier = notifier
+        self.experiment_id = experiment_id
         self._saved_setpoints: dict[tuple[int, int, int], float] = {}
         self.writer: Optional[ScanWriter] = None
         self._next_hv_poll = 0.0
@@ -546,6 +548,30 @@ class ExperimentScanner:
             db_log.log_hv_adjustments(
                 rows, workflow_run_id=self.workflow_run_id, task_run_id=self.scan_id
             )
+        warning_statuses = {
+            str(row.get("status"))
+            for row in rows
+            if row.get("status") in ("stale_sensor_hold", "formula_error", "write_failed")
+        }
+        if (
+            warning_statuses
+            and self.notifier is not None
+            and self.experiment_id is not None
+        ):
+            try:
+                from .notifications import WARNING
+
+                result = self.notifier.notify(
+                    int(self.experiment_id),
+                    WARNING,
+                    "HV correction warning",
+                    "Environmental HV correction is holding setpoints: "
+                    + ", ".join(sorted(warning_statuses)),
+                )
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as exc:
+                _LOG.warning("Failed to notify HV correction warning: %s", exc)
         self._update_correction_manifest()
 
     async def _maybe_run_env_correction(self) -> None:

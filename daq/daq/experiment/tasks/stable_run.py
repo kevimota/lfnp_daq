@@ -131,6 +131,7 @@ class StableRunTask(Task):
                 workflow_run_id=context.workflow_run_id,
                 persist_db=bool(context.hardware_handles.get("persist_db")),
                 notifier=context.hardware_handles.get("notifier"),
+                experiment_id=context.hardware_handles.get("experiment_id"),
             )
             context.hardware_handles["scanner"] = scanner
 
