@@ -75,9 +75,31 @@
 			proposed: 'badge-warning',
 			applied: 'badge-success',
 			rejected: 'badge-error',
-			finished: 'badge-success'
+			finished: 'badge-success',
+			// detector states, same as the detector control page
+			on: 'badge-success',
+			standby: 'badge-info',
+			off: 'badge-neutral',
+			ramping: 'badge-warning',
+			trip: 'badge-error',
+			error: 'badge-error',
+			undefined: 'badge-ghost'
 		};
 		return map[status ?? ''] ?? 'badge-ghost';
+	}
+
+	function channelBadge(channel: any): string {
+		if (channel.error || channel.tripped) return 'badge-error';
+		if (channel.ramping) return 'badge-warning';
+		if (channel.is_on) return 'badge-success';
+		return 'badge-neutral';
+	}
+
+	function channelState(channel: any): string {
+		if (channel.error) return 'error';
+		if (channel.tripped) return 'tripped';
+		if (channel.ramping) return 'ramping';
+		return channel.is_on ? 'on' : 'off';
 	}
 
 	function fmtNumber(value: any): string {
@@ -907,7 +929,7 @@ exp = Experiment(name="${name}", description="")
 															<td>{ch.vset ?? '—'}</td>
 															<td>{ch.vmon ?? '—'}</td>
 															<td>{fmtNumber(ch.imon)}</td>
-															<td><span class="badge badge-xs {ch.tripped ? 'badge-error' : ch.ramping ? 'badge-warning' : ch.is_on ? 'badge-success' : 'badge-neutral'}">{ch.tripped ? 'trip' : ch.ramping ? 'ramping' : ch.is_on ? 'on' : 'off'}</span></td>
+															<td><span class="badge badge-xs {channelBadge(ch)}">{channelState(ch)}</span></td>
 														</tr>
 													{/each}
 												</tbody>
