@@ -227,7 +227,7 @@ class V965(VMEBase):
 class V1190(VMEBase):
     """CAEN V1190 TDC module.
 
-    32/64-channel time-to-digital converter.
+    Time-to-digital converter: V1190A has 128 channels, V1190B has 64.
 
     Full configuration options:
     - resolution_ps: Time resolution in picoseconds (25, 100, 200, 800)
@@ -261,11 +261,13 @@ class V1190(VMEBase):
     - pair_width_resolution_ps: Pair width resolution (pair mode only)
     """
 
+    DEFAULT_CHANNELS = 128
+
     def __init__(
         self,
         name: str,
         base_address: int,
-        n_channels: int = 32,
+        n_channels: int = DEFAULT_CHANNELS,
         # Basic timing
         resolution_ps: int = 100,
         edge_mode: str = "leading",
@@ -308,7 +310,7 @@ class V1190(VMEBase):
         Args:
             name: Module name/identifier.
             base_address: VME base address.
-            n_channels: Number of channels (32 or 64).
+            n_channels: Number of channels (V1190A: 128, V1190B: 64).
             resolution_ps: Time resolution in picoseconds (25, 100, 200, 800).
             edge_mode: Edge detection mode ("pair", "trailing", "leading", "both").
             trigger_matching: Enable trigger matching mode.
@@ -437,7 +439,7 @@ class V1190(VMEBase):
         obj = cls(
             name=data["name"],
             base_address=data["base_address"],
-            n_channels=data.get("n_channels", 32),
+            n_channels=data.get("n_channels", cls.DEFAULT_CHANNELS),
             resolution_ps=data.get("resolution_ps", 100),
             edge_mode=data.get("edge_mode", "leading"),
             trigger_matching=data.get("trigger_matching", True),
@@ -476,17 +478,20 @@ class V1190(VMEBase):
 class V1290(V1190):
     """CAEN V1290 TDC module.
 
-    High-resolution 16-channel time-to-digital converter.
+    High-resolution time-to-digital converter: V1290A has 32 channels,
+    V1290N has 16.
 
     Inherits all V1190 configuration options. Additional V1290-specific features:
     - rc_adjust: RC adjustment per TDC (only available on V1290)
     """
 
+    DEFAULT_CHANNELS = 32
+
     def __init__(
         self,
         name: str,
         base_address: int,
-        n_channels: int = 16,
+        n_channels: int = DEFAULT_CHANNELS,
         **kwargs,
     ):
         """Initialize V1290 module.
@@ -494,7 +499,7 @@ class V1290(V1190):
         Args:
             name: Module name/identifier.
             base_address: VME base address.
-            n_channels: Number of channels (16).
+            n_channels: Number of channels (V1290A: 32, V1290N: 16).
             **kwargs: All V1190 parameters.
         """
         super().__init__(name, base_address, n_channels, **kwargs)

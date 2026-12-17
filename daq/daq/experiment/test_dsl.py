@@ -82,6 +82,10 @@ def test_vme_modules():
     tdc2 = V1290(name="TDC2", base_address=0x32200000, n_channels=16)
     assert tdc2.n_channels == 16
 
+    # Defaults cover the largest variant of each family.
+    assert V1190(name="TDC3", base_address=0x32300000).n_channels == 128
+    assert V1290(name="TDC4", base_address=0x32400000).n_channels == 32
+
     # Test enabled channels
     qdc.set_enabled_channels([0, 1, 2, 3])
     assert qdc.enabled_channels == [0, 1, 2, 3]

@@ -116,7 +116,7 @@
 	const V1190_PARAMS: Param[] = [
 		P('name', 'str', 'module name'),
 		P('base_address', 'int', 'VME base address'),
-		P('n_channels', 'int', 'number of channels (32 or 64)', '32'),
+		P('n_channels', 'int', 'channels: V1190A 128, V1190B 64', '128'),
 		P('resolution_ps', 'int', 'time resolution: 25, 100, 200, 800', '100'),
 		P('edge_mode', 'str', 'pair, trailing, leading, both', '"leading"'),
 		P('trigger_matching', 'bool', 'trigger matching mode', 'True'),
@@ -147,6 +147,12 @@
 		P('pair_leading_resolution_ps', 'int', 'pair leading edge resolution'),
 		P('pair_width_resolution_ps', 'int', 'pair width resolution')
 	];
+
+	const V1290_PARAMS: Param[] = V1190_PARAMS.map((param) =>
+		param.name === 'n_channels'
+			? P('n_channels', 'int', 'channels: V1290A 32, V1290N 16', '32')
+			: param
+	);
 
 	const CONSTRUCTOR_PARAMS: Record<string, Param[]> = {
 		Experiment: [
@@ -197,7 +203,7 @@
 			P('channels', 'List[Dict[str, Any]]', 'per-channel configuration')
 		],
 		V1190: V1190_PARAMS,
-		V1290: V1190_PARAMS,
+		V1290: V1290_PARAMS,
 		V1718Crate: [
 			P('link', 'int', 'USB link number 0-19', '0'),
 			P('name', 'str', 'crate name (default Crate_{link})')
@@ -238,16 +244,19 @@
 			},
 			'.cm-activeLine': { backgroundColor: 'var(--color-base-200)' },
 			'.cm-activeLineGutter': { backgroundColor: 'var(--color-base-300)' },
-			'&.cm-focused .cm-selectionBackground': {
+			// CodeMirror's drawSelection uses higher-specificity base rules
+			// (&dark .cm-selectionBackground and the focused selectionLayer
+			// variant); match them exactly so ours win the cascade.
+			'& .cm-selectionBackground': {
 				backgroundColor: 'rgba(49, 103, 255, 0.4)'
 			},
-			'.cm-selectionBackground': {
+			'&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
 				backgroundColor: 'rgba(49, 103, 255, 0.4)'
 			},
 			'.cm-content ::selection': {
 				backgroundColor: 'rgba(49, 103, 255, 0.4)'
 			},
-			'.cm-selectionMatch': {
+			'& .cm-selectionMatch': {
 				backgroundColor: 'rgba(56, 189, 248, 0.2)'
 			},
 			'.cm-tooltip': {
