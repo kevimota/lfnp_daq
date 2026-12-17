@@ -120,11 +120,11 @@ async def test_stable_run_chunk_rotation_vme_digitizer_and_metadata():
 
         path = await scanner.run()
 
-        assert path == Path(tmpdir) / "run_000003.root"
+        assert path == Path(tmpdir) / "chunk_000003.root"
         assert [p.name for p in scanner.chunk_paths] == [
-            "run_000001.root",
-            "run_000002.root",
-            "run_000003.root",
+            "chunk_000001.root",
+            "chunk_000002.root",
+            "chunk_000003.root",
         ]
         manifest = json.loads((Path(tmpdir) / "manifest.json").read_text())
         assert manifest["status"] == "completed"
@@ -133,9 +133,9 @@ async def test_stable_run_chunk_rotation_vme_digitizer_and_metadata():
         assert manifest["total_events"] == 6
         assert [c["events"] for c in manifest["chunks"]] == [2, 2, 2]
         assert [c["file"] for c in manifest["chunks"]] == [
-            "run_000001.root",
-            "run_000002.root",
-            "run_000003.root",
+            "chunk_000001.root",
+            "chunk_000002.root",
+            "chunk_000003.root",
         ]
         assert qdc is not None and tdc is not None
         for chunk_path in scanner.chunk_paths:
@@ -184,12 +184,12 @@ async def test_stable_run_refuses_when_hv_channel_off():
         manifest = json.loads((Path(tmpdir) / "manifest.json").read_text())
         assert manifest["status"] == "failed"
         assert manifest["chunks"] == []
-        assert not (Path(tmpdir) / "run_000001.root").exists()
+        assert not (Path(tmpdir) / "chunk_000001.root").exists()
 
 
 def test_run_writer_periodic_autosave_events_and_time():
     with tempfile.TemporaryDirectory() as tmpdir:
-        path = Path(tmpdir) / "run_000001.root"
+        path = Path(tmpdir) / "chunk_000001.root"
         params = {"trigger_mode": "software", "chunk_duration_s": 3600.0}
         writer = RunWriter(
             path,
@@ -217,7 +217,7 @@ def test_run_writer_periodic_autosave_events_and_time():
             assert f["events"].num_entries == 2
         writer.close()
 
-        time_path = Path(tmpdir) / "run_000002.root"
+        time_path = Path(tmpdir) / "chunk_000002.root"
         time_writer = RunWriter(
             time_path,
             Experiment(name="TimeAutoSave"),
@@ -286,7 +286,7 @@ async def test_stable_run_pause_resume_hold_new_chunk():
         )
         scanner = ctx.task_context.hardware_handles["scanner"]
         data_dir = Path(tmpdir) / "exp_5" / "runs" / "wfr_2"
-        run1 = data_dir / "run_000001.root"
+        run1 = data_dir / "chunk_000001.root"
         assert run1.exists()
         events1 = scanner.manifest.data["total_events"]
         assert events1 >= 1
@@ -313,7 +313,7 @@ async def test_stable_run_pause_resume_hold_new_chunk():
             and scanner.manifest.data["total_events"] > paused_events
         )
         assert ctx.task_fsm.state == TaskState.ACQUIRING
-        run2 = data_dir / "run_000002.root"
+        run2 = data_dir / "chunk_000002.root"
         await _wait_for(lambda: run2.exists() and scanner.writer is not None)
         manifest = json.loads((data_dir / "manifest.json").read_text())
         assert manifest["status"] == "running"
@@ -399,7 +399,7 @@ async def test_stable_run_disk_warning_and_critical_pause_resume():
         assert any(e["type"] == "disk_critical" for e in broadcaster2.events)
         assert ps2.read_status(0, 1)["is_on"] is False
         assert ps2._vset[1] == pytest.approx(0.0)
-        assert not (critical_dir / "run_000001.root").exists()
+        assert not (critical_dir / "chunk_000001.root").exists()
 
         usage.free = 50 * GiB
         scanner2.resume()
@@ -408,7 +408,7 @@ async def test_stable_run_disk_warning_and_critical_pause_resume():
         assert manifest["status"] == "completed"
         assert manifest["total_events"] == 3
         assert manifest["total_chunks"] == 1
-        assert (critical_dir / "run_000001.root").exists()
+        assert (critical_dir / "chunk_000001.root").exists()
         assert ps2.read_status(0, 1)["is_on"] is False  # standby on exit
         assert any(
             c["events"] == 3 for c in manifest["chunks"]
@@ -445,7 +445,7 @@ async def test_stable_run_hv_trip_flushes_chunk_and_alerts():
         chunk = manifest["chunks"][0]
         assert chunk["status"] == "tripped"
         assert chunk["events"] >= 2
-        path = Path(tmpdir) / "run_000001.root"
+        path = Path(tmpdir) / "chunk_000001.root"
         assert path.exists()
         with uproot.open(path) as f:
             assert f["events"].num_entries == chunk["events"]
@@ -513,7 +513,7 @@ async def test_stable_run_task_on_exit_keep_and_duration():
         assert result["success"] is True
         assert ctx.task_fsm.state == TaskState.FINISHED
         assert result["events"] > 0
-        assert Path(result["data_path"]).name == "run_000001.root"
+        assert Path(result["data_path"]).name == "chunk_000001.root"
         assert Path(result["data_path"]).exists()
         assert result["manifest_path"] == str(Path(tmpdir) / "manifest.json")
         manifest = json.loads((Path(tmpdir) / "manifest.json").read_text())

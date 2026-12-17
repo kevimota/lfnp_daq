@@ -1,6 +1,6 @@
 """Stable-run scanner with chunked ROOT output, disk guards and pause/resume.
 
-Each chunk is an immutable ``run_NNNNNN.root`` file with root-level
+Each chunk is an immutable ``chunk_NNNNNN.root`` file with root-level
 ``events`` and ``hv_monitoring`` trees plus a ``meta`` RNTuple. The active
 chunk is atomically rewritten on periodic AutoSave and closed before the next
 chunk opens. ``PAUSED_HOLD`` closes the active chunk and resumes on a new one.
@@ -94,7 +94,7 @@ class StableRunManifest:
     def update_chunk(self, chunk_index: int, **values) -> None:
         entry = self.chunk(chunk_index)
         if entry is None:
-            entry = self.add_chunk(chunk_index, self.output_dir / f"run_{chunk_index:06d}.root")
+            entry = self.add_chunk(chunk_index, self.output_dir / f"chunk_{chunk_index:06d}.root")
         entry.update(values)
         self._recount()
 
@@ -125,7 +125,7 @@ class StableRunManifest:
 
 
 class RunWriter:
-    """Buffer one ``run_NNNNNN.root`` chunk and atomically rewrite on AutoSave."""
+    """Buffer one ``chunk_NNNNNN.root`` chunk and atomically rewrite on AutoSave."""
 
     def __init__(
         self,
@@ -509,11 +509,11 @@ class StableRunScanner(ExperimentScanner):
     def _last_path(self) -> Path:
         if self.chunk_paths:
             return self.chunk_paths[-1]
-        return self.output_dir / f"run_{self._next_chunk_index:06d}.root"
+        return self.output_dir / f"chunk_{self._next_chunk_index:06d}.root"
 
     def _find_next_chunk_index(self) -> int:
         max_index = 0
-        for path in self.output_dir.glob("run_*.root"):
+        for path in [*self.output_dir.glob("chunk_*.root"), *self.output_dir.glob("run_*.root")]:
             stem = path.stem
             try:
                 max_index = max(max_index, int(stem.rsplit("_", 1)[1]))
@@ -691,7 +691,7 @@ class StableRunScanner(ExperimentScanner):
     def _open_chunk(self) -> None:
         index = self._next_chunk_index
         self._next_chunk_index += 1
-        path = self.output_dir / f"run_{index:06d}.root"
+        path = self.output_dir / f"chunk_{index:06d}.root"
         self.manifest.add_chunk(index, path)
         self.writer = RunWriter(
             path,
