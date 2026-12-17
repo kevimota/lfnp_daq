@@ -170,6 +170,7 @@
 
 	// ── Definition tab ────────────────────────────────────────────
 	let editorValue = $state('');
+	let selectedVersionId = $state<number | null>(null);
 	let preview: any = $state(null);
 	let previewError: string | null = $state(null);
 	let previewSeq = 0;
@@ -193,6 +194,11 @@ exp = Experiment(name="${name}", description="")
 		editorValue = starterTemplate();
 	}
 
+	function startNewDefinition() {
+		selectedVersionId = null;
+		editorValue = starterTemplate();
+	}
+
 	async function loadVersions() {
 		try {
 			const { data } = await api.get(`/experiments/${experimentId}/definitions`);
@@ -204,6 +210,7 @@ exp = Experiment(name="${name}", description="")
 	async function loadVersion(versionId: number) {
 		try {
 			const { data } = await api.get(`/experiments/${experimentId}/definitions/${versionId}`);
+			selectedVersionId = versionId;
 			editorValue = data.source_py || JSON.stringify(data.canonical_json, null, 2);
 		} catch (err) {
 			toast.error(formatApiError(err, 'Failed to load definition version'));
@@ -240,11 +247,13 @@ exp = Experiment(name="${name}", description="")
 	async function saveDefinition() {
 		savingDefinition = true;
 		try {
-			await api.post(`/experiments/${experimentId}/definitions`, { source_py: editorValue });
+			const { data } = await api.post(`/experiments/${experimentId}/definitions`, { source_py: editorValue });
+			selectedVersionId = data.id;
 			toast.success('Definition version saved and activated');
 			await loadVersions();
 			await fetchExperiment();
 			await loadDetectorNames();
+			await runPreview();
 		} catch (err) {
 			toast.error(formatApiError(err, 'Failed to save definition'));
 		} finally {
@@ -698,10 +707,18 @@ exp = Experiment(name="${name}", description="")
 		{:else if tab === 'definition'}
 			<div class="flex flex-col gap-4">
 				<div class="flex flex-wrap items-center gap-2">
-					<select class="select select-bordered" onchange={(e) => loadVersion(Number((e.target as HTMLSelectElement).value))}>
+					<select
+						class="select select-bordered"
+						value={selectedVersionId === null ? '' : String(selectedVersionId)}
+						onchange={(e) => {
+							const value = (e.target as HTMLSelectElement).value;
+							if (!value) startNewDefinition();
+							else loadVersion(Number(value));
+						}}
+					>
 						<option value="">New definition…</option>
 						{#each versions as v (v.id)}
-							<option value={v.id}>v{v.version_number} · {String(v.content_hash).slice(0, 8)}{v.id === exp.active_definition_version_id ? ' (active)' : ''}</option>
+							<option value={String(v.id)}>v{v.version_number} · {String(v.content_hash).slice(0, 8)}{v.id === exp.active_definition_version_id ? ' (active)' : ''}</option>
 						{/each}
 					</select>
 					<button class="btn btn-outline btn-sm" onclick={insertStarterTemplate}>Starter template</button>
