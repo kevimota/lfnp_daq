@@ -21,6 +21,11 @@
 	let workflows: any[] = $state([]);
 	let schedules: any[] = $state([]);
 	let runs: any[] = $state([]);
+	const RUN_STATUSES = ['running', 'pending', 'paused', 'stopping', 'suspended', 'completed', 'stopped', 'failed', 'tripped', 'needs_operator'];
+	let runStatusFilter = $state('all');
+	const filteredRuns = $derived(
+		runStatusFilter === 'all' ? runs : runs.filter((r: any) => r.effective_status === runStatusFilter)
+	);
 	let versions: any[] = $state([]);
 	let artifacts: any[] = $state([]);
 	let jobs: any[] = $state([]);
@@ -76,6 +81,11 @@
 
 	function fmtNumber(value: any): string {
 		return value === null || value === undefined ? '—' : Number(value).toFixed(2);
+	}
+
+	function workflowName(run: any): string {
+		if (!run?.workflow_id) return 'Manual run';
+		return workflows.find((w: any) => w.id === run.workflow_id)?.name ?? `Workflow ${run.workflow_id}`;
 	}
 
 	function fmtTime(value: any): string {
@@ -776,9 +786,11 @@ exp = Experiment(name="${name}", description="")
 		{#if tab === 'dashboard'}
 			<div class="flex flex-col gap-4">
 				<div class="card bg-base-200">
-					<div class="card-body">
+					<div class="card-body gap-1">
 						<div class="flex flex-wrap items-center gap-2">
-							<h2 class="text-lg font-semibold">Workflow run</h2>
+							<h2 class="text-lg font-semibold">
+								{selectedRun ? `Run #${selectedRun.id}` : 'Workflow run'}
+							</h2>
 							{#if selectedRun}
 								<span class="badge {badge(selectedRun.effective_status)}">{selectedRun.effective_status}</span>
 								{#if selectedRun.live?.task_state}<span class="badge badge-outline">{selectedRun.live.task_state}</span>{/if}
@@ -786,16 +798,12 @@ exp = Experiment(name="${name}", description="")
 							{:else}
 								<span class="text-sm opacity-60">No runs yet — start one from the Workflows tab.</span>
 							{/if}
-							<div class="ml-auto flex items-center gap-2">
-								{#if pollError}<span class="text-xs text-error">{pollError}</span>{/if}
-								<button class="btn btn-sm" onclick={() => runAction('pause')} disabled={!selectedRun?.live}><Pause size={14} /> Pause</button>
-								<button class="btn btn-sm" onclick={() => runAction('resume')} disabled={!selectedRun?.live}><Play size={14} /> Resume</button>
-								<button class="btn btn-sm btn-error" onclick={() => runAction('stop')} disabled={!selectedRun?.live}><Square size={14} /> Emergency stop</button>
-								<button class="btn btn-sm btn-ghost" onclick={pollDashboard}><RefreshCw size={14} /></button>
-							</div>
 						</div>
-						{#if selectedRun?.live?.current_task_type}
-							<p class="text-sm opacity-70">Current task: <code>{selectedRun.live.current_task_type}</code> (step {(selectedRun.live.current_task_index ?? 0) + 1})</p>
+						{#if selectedRun}
+							<p class="text-sm opacity-70">Workflow: <strong>{workflowName(selectedRun)}</strong></p>
+							{#if selectedRun.live?.current_task_type}
+								<p class="text-sm opacity-70">Current task: <code>{selectedRun.live.current_task_type}</code> (step {(selectedRun.live.current_task_index ?? 0) + 1})</p>
+							{/if}
 						{/if}
 						{#if lastAdjustment}
 							<p class="text-sm">
@@ -805,23 +813,27 @@ exp = Experiment(name="${name}", description="")
 								<span class="badge badge-outline badge-sm ml-1">{lastAdjustment.status}</span>
 							</p>
 						{/if}
-						{#if selectedRun}
-							<button class="btn btn-sm btn-ghost self-start" onclick={() => (dashboardDetails = !dashboardDetails)}>
-								{dashboardDetails ? 'Hide' : 'Show'} logs &amp; files
-							</button>
-							{#if dashboardDetails}
-								{#key selectedRun.id}
-									<RunDetails
-										experimentId={experimentId}
-										run={selectedRun}
-										initialTab="log"
-										onclose={() => (dashboardDetails = false)}
-									/>
-								{/key}
-							{/if}
-						{/if}
 					</div>
 				</div>
+
+				<div class="flex flex-wrap items-center gap-2">
+					{#if pollError}<span class="text-xs text-error">{pollError}</span>{/if}
+					<button class="btn btn-sm" onclick={() => runAction('pause')} disabled={!selectedRun?.live}><Pause size={14} /> Pause</button>
+					<button class="btn btn-sm" onclick={() => runAction('resume')} disabled={!selectedRun?.live}><Play size={14} /> Resume</button>
+					<button class="btn btn-sm btn-error" onclick={() => runAction('stop')} disabled={!selectedRun?.live}><Square size={14} /> Emergency stop</button>
+					<button class="btn btn-sm btn-ghost" onclick={pollDashboard}><RefreshCw size={14} /></button>
+					{#if selectedRun}
+						<button class="btn btn-sm btn-outline ml-auto" onclick={() => (dashboardDetails = !dashboardDetails)}>
+							{dashboardDetails ? 'Hide' : 'Show'} logs &amp; files
+						</button>
+					{/if}
+				</div>
+
+				{#if dashboardDetails && selectedRun}
+					{#key selectedRun.id}
+						<RunDetails experimentId={experimentId} run={selectedRun} initialTab="log" onclose={() => (dashboardDetails = false)} />
+					{/key}
+				{/if}
 
 				<div>
 					<h2 class="mb-2 text-lg font-semibold">Detectors</h2>
@@ -1028,12 +1040,18 @@ exp = Experiment(name="${name}", description="")
 				</div>
 
 				<div>
-					<h2 class="mb-2 text-lg font-semibold">Runs</h2>
+					<div class="mb-2 flex items-center gap-2">
+						<h2 class="text-lg font-semibold">Runs</h2>
+						<select class="select select-bordered select-sm ml-auto" bind:value={runStatusFilter}>
+							<option value="all">All statuses</option>
+							{#each RUN_STATUSES as status (status)}<option value={status}>{status}</option>{/each}
+						</select>
+					</div>
 					<div class="max-h-96 overflow-auto rounded-box border border-base-300 bg-base-100">
 						<table class="table-zebra table w-full">
 							<thead class="sticky top-0 z-10 bg-base-100"><tr><th>Run</th><th>Workflow</th><th>Status</th><th>Started</th><th></th></tr></thead>
 							<tbody>
-								{#each runs as run (run.id)}
+								{#each filteredRuns as run (run.id)}
 									<tr class="cursor-pointer" class:bg-base-200={selectedRunId === run.id} onclick={() => (selectedRunId = run.id)}>
 										<td>#{run.id}</td>
 										<td>{workflows.find((w: any) => w.id === run.workflow_id)?.name ?? run.workflow_id ?? '—'}</td>
