@@ -65,6 +65,8 @@ async def _start_scheduler():
 
 @app.websocket("/ws/experiments/{experiment_id}")
 async def experiment_websocket_endpoint(websocket: WebSocket, experiment_id: int):
+    # Accept first so auth/no-context closes reach the browser as close codes.
+    await websocket.accept()
     if not _key_matches(websocket.headers.get("x-daq-key", "")):
         await websocket.close(code=4401)
         return
@@ -75,7 +77,6 @@ async def experiment_websocket_endpoint(websocket: WebSocket, experiment_id: int
     if not contexts:
         await websocket.close(code=4404)
         return
-    await websocket.accept()
     for ctx in contexts:
         ctx.broadcaster.add_client(websocket)
     try:

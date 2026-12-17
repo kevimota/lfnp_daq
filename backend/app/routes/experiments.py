@@ -752,6 +752,8 @@ async def reject_calibration(experiment_id: int, cal_id: int, session: SessionDe
 @router.websocket("/ws/{experiment_id}")
 async def proxy_experiment_websocket(websocket: WebSocket, experiment_id: int, token: str = Query(...)):
     """Relay live experiment events; JWT in query (same pattern as /daq/ws)."""
+    # Accept first so the browser gets a real close code instead of a failed handshake.
+    await websocket.accept()
     try:
         payload = jwt.decode(token, config.SECRET_KEY, algorithms=[config.ALGORITHM])
         token_data = TokenPayload(**payload)
@@ -771,7 +773,6 @@ async def proxy_experiment_websocket(websocket: WebSocket, experiment_id: int, t
     except Exception:
         await websocket.close(code=1011)
         return
-    await websocket.accept()
 
     async def client_to_upstream():
         while True:
@@ -788,4 +789,9 @@ async def proxy_experiment_websocket(websocket: WebSocket, experiment_id: int, t
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        code = getattr(upstream, "close_code", None)
         await upstream.close()
+        try:
+            await websocket.close(code=code if code and code >= 1000 and code not in (1005, 1006) else 1000)
+        except Exception:
+            pass

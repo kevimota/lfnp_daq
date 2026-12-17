@@ -34,6 +34,8 @@
 	let lastAdjustment: any = $state(null);
 	let tripMessage: string | null = $state(null);
 	let ws: WebSocket | null = null;
+	let wsReconnectTimer: ReturnType<typeof setTimeout> | undefined;
+	let destroyed = false;
 	let pollTimer: ReturnType<typeof setInterval> | undefined;
 
 	const selectedRun = $derived(runs.find((r) => r.id === selectedRunId) ?? runs.find((r) => r.live) ?? runs[0] ?? null);
@@ -97,15 +99,39 @@
 		await fetchDetectorStatuses();
 	}
 
+	function scheduleWsReconnect() {
+		if (destroyed || wsReconnectTimer) return;
+		wsReconnectTimer = setTimeout(() => {
+			wsReconnectTimer = undefined;
+			connectWs();
+		}, 3000);
+	}
+
 	function connectWs() {
+		if (destroyed) return;
+		if (wsReconnectTimer) {
+			clearTimeout(wsReconnectTimer);
+			wsReconnectTimer = undefined;
+		}
+		if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
 		const token = localStorage.getItem('access_token');
 		if (!token) return;
 		const wsUrl = `${apiBase().replace(/^http/, 'ws')}/experiments/ws/${experimentId}?token=${encodeURIComponent(token)}`;
-		ws = new WebSocket(wsUrl);
-		ws.onopen = () => (wsConnected = true);
-		ws.onclose = () => (wsConnected = false);
-		ws.onerror = () => (wsConnected = false);
-		ws.onmessage = (event) => {
+		const socket = new WebSocket(wsUrl);
+		ws = socket;
+		socket.onopen = () => {
+			if (ws === socket) wsConnected = true;
+		};
+		socket.onclose = () => {
+			if (ws !== socket) return;
+			wsConnected = false;
+			ws = null;
+			scheduleWsReconnect();
+		};
+		socket.onerror = () => {
+			if (ws === socket) wsConnected = false;
+		};
+		socket.onmessage = (event) => {
 			try {
 				const msg = JSON.parse(event.data);
 				if (msg.type === 'hv_adjustment') {
@@ -301,6 +327,7 @@ exp = Experiment(name="${name}", description="")
 			toast.success('Workflow started');
 			tab = 'dashboard';
 			await fetchRuns();
+			connectWs();
 		} catch (err) {
 			toast.error(formatApiError(err, 'Failed to start workflow'));
 		}
@@ -507,7 +534,9 @@ exp = Experiment(name="${name}", description="")
 	});
 
 	onDestroy(() => {
+		destroyed = true;
 		if (pollTimer) clearInterval(pollTimer);
+		if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
 		stopJobPolling();
 		ws?.close();
 	});
