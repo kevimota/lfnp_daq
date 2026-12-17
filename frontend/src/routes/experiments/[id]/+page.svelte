@@ -947,7 +947,7 @@ exp = Experiment(name="${name}", description="")
 								<label class="text-xs opacity-60">Tasks JSON</label>
 								<textarea class="textarea textarea-bordered h-40 w-full font-mono text-xs" bind:value={workflowJson.tasks}></textarea>
 							{:else}
-								<WorkflowBuilder bind:tasks={workflowTasks} {taskTypes} />
+								<WorkflowBuilder bind:tasks={workflowTasks} {taskTypes} {detectorNames} />
 							{/if}
 
 							<span class="text-sm font-semibold">HV policy at workflow end</span>
