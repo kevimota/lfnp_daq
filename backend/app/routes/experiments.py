@@ -174,6 +174,12 @@ async def list_analysis_scripts(current_user: CurrentUser):
     return await _daq_request("GET", "/analysis-scripts")
 
 
+@router.get("/task-types")
+async def list_task_types(current_user: CurrentUser):
+    """Registered DAQ task types and their parameter schemas (workflow builder)."""
+    return await _daq_request("GET", "/task-types")
+
+
 @router.get("/{experiment_id}/analysis-jobs", response_model=list[AnalysisJob])
 def list_analysis_jobs(experiment_id: int, session: SessionDep, current_user: CurrentUser):
     _require_experiment(session, experiment_id, current_user)

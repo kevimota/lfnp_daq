@@ -697,3 +697,19 @@ async def test_end_policy_applies_hv_action_on_stop(monkeypatch):
     await run_policy({"on_stop": "keep"}, 202)
 
     assert calls == [(["TestDet"], "standby")]
+
+
+def test_task_types_endpoint_lists_registered_tasks():
+    from ..api import experiments as api_experiments
+
+    app = FastAPI()
+    app.include_router(api_experiments.router, prefix="/daq")
+    client = TestClient(app, raise_server_exceptions=False)
+
+    resp = client.get("/daq/experiments/task-types")
+
+    assert resp.status_code == 200, resp.text
+    types = {item["type"]: item["schema"] for item in resp.json()}
+    assert "stable_run" in types
+    assert "duration_s" in types["stable_run"]["properties"]
+    assert "detector_names" in types["apply_detector_state"]["properties"]

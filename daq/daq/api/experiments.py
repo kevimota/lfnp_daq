@@ -122,6 +122,18 @@ def list_analysis_scripts():
     return script_names()
 
 
+@router.get("/task-types")
+def list_task_types():
+    """Registered task types with their parameter JSON schemas (for the UI builder)."""
+    from ..experiment.tasks import get_task_registry
+
+    registry = get_task_registry()
+    return [
+        {"type": name, "schema": registry.get(name).param_schema().model_json_schema()}
+        for name in registry.list()
+    ]
+
+
 @router.post("/analysis-jobs/run", status_code=202)
 async def run_analysis_job(req: AnalysisJobRunRequest):
     import asyncio

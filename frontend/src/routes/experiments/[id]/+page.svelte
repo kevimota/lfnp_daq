@@ -7,6 +7,7 @@
 	import { toast } from '$lib/toast';
 	import { formatApiError } from '$lib/apiError';
 	import DefinitionEditor from '$lib/components/experiments/DefinitionEditor.svelte';
+	import WorkflowBuilder from '$lib/components/experiments/WorkflowBuilder.svelte';
 	import ResultChart from '$lib/components/experiments/ResultChart.svelte';
 	import { userInfo } from '$lib/auth';
 
@@ -286,9 +287,76 @@ exp = Experiment(name="${name}", description="")
 	}
 
 	// ── Workflows tab ─────────────────────────────────────────────
-	let workflowForm = $state({ name: '', tasks_json: '[{"type": "wait", "params": {"duration_seconds": 10}}]', trip_policy_json: '{}' });
+	const POLICY_OPTIONS = [
+		{ key: 'on_stop', label: 'On stop' },
+		{ key: 'on_trip', label: 'On trip' },
+		{ key: 'on_fail', label: 'On fail' }
+	] as const;
+	const POLICY_ACTIONS = [
+		{ value: 'standby', label: 'Ramp to standby' },
+		{ value: 'off', label: 'Ramp to 0 V and power off' },
+		{ value: 'keep', label: 'Keep HV as is' }
+	];
+	let taskTypes: any[] = $state([]);
+	let workflowForm = $state({ name: '' });
+	let workflowTasks: any[] = $state([]);
+	let workflowPolicy: Record<string, string> = $state({
+		on_stop: 'standby',
+		on_trip: 'standby',
+		on_fail: 'keep'
+	});
+	let workflowJsonMode = $state(false);
+	let workflowJson = $state({ tasks: '', policy: '' });
 	let editingWorkflowId: number | null = $state(null);
 	let scheduleForm = $state({ workflow_id: 0, name: '', trigger_type: 'interval', trigger_expr: '86400', missed_policy: 'skip', enabled: true });
+
+	async function loadTaskTypes() {
+		try {
+			taskTypes = (await api.get('/experiments/task-types')).data;
+		} catch {}
+	}
+
+	function defaultPolicy(): Record<string, string> {
+		return { on_stop: 'standby', on_trip: 'standby', on_fail: 'keep' };
+	}
+
+	function parseJsonField(text: string, fallback: any) {
+		try {
+			return JSON.parse(text || 'null') ?? fallback;
+		} catch {
+			throw new Error('Invalid JSON in form');
+		}
+	}
+
+	function resetWorkflowForm() {
+		editingWorkflowId = null;
+		workflowForm = { name: '' };
+		workflowTasks = [];
+		workflowPolicy = defaultPolicy();
+		workflowJsonMode = false;
+		workflowJson = { tasks: '', policy: '' };
+	}
+
+	function toggleWorkflowJson() {
+		if (!workflowJsonMode) {
+			workflowJson = {
+				tasks: JSON.stringify(workflowTasks, null, 2),
+				policy: JSON.stringify(workflowPolicy, null, 2)
+			};
+			workflowJsonMode = true;
+			return;
+		}
+		try {
+			const tasks = JSON.parse(workflowJson.tasks || '[]');
+			const policy = JSON.parse(workflowJson.policy || '{}');
+			if (!Array.isArray(tasks)) throw new Error('Tasks must be a list');
+			workflowTasks = tasks;
+			workflowPolicy = { ...defaultPolicy(), ...policy };
+			workflowJsonMode = false;
+		} catch (err: any) {
+			toast.error(`Invalid JSON: ${err.message}`);
+		}
+	}
 
 	async function fetchWorkflows() {
 		try {
@@ -302,22 +370,18 @@ exp = Experiment(name="${name}", description="")
 		} catch {}
 	}
 
-	function parseJsonField(text: string, fallback: any) {
-		try {
-			return JSON.parse(text || 'null') ?? fallback;
-		} catch {
-			throw new Error('Invalid JSON in form');
-		}
-	}
-
 	async function saveWorkflow() {
-		let tasks: any, trip: any;
-		try {
-			tasks = parseJsonField(workflowForm.tasks_json, []);
-			trip = parseJsonField(workflowForm.trip_policy_json, {});
-		} catch (err: any) {
-			toast.error(err.message);
-			return;
+		let tasks = workflowTasks;
+		let trip: Record<string, string> = workflowPolicy;
+		if (workflowJsonMode) {
+			try {
+				tasks = JSON.parse(workflowJson.tasks || '[]');
+				trip = { ...defaultPolicy(), ...JSON.parse(workflowJson.policy || '{}') };
+				if (!Array.isArray(tasks)) throw new Error('Tasks must be a list');
+			} catch (err: any) {
+				toast.error(`Invalid JSON: ${err.message}`);
+				return;
+			}
 		}
 		try {
 			if (editingWorkflowId) {
@@ -326,8 +390,7 @@ exp = Experiment(name="${name}", description="")
 				await api.post(`/experiments/${experimentId}/workflows`, { name: workflowForm.name, tasks_json: tasks, trip_policy_json: trip });
 			}
 			toast.success('Workflow saved');
-			editingWorkflowId = null;
-			workflowForm = { name: '', tasks_json: '[{"type": "wait", "params": {"duration_seconds": 10}}]', trip_policy_json: '{}' };
+			resetWorkflowForm();
 			await fetchWorkflows();
 		} catch (err) {
 			toast.error(formatApiError(err, 'Failed to save workflow'));
@@ -336,11 +399,10 @@ exp = Experiment(name="${name}", description="")
 
 	function editWorkflow(wf: any) {
 		editingWorkflowId = wf.id;
-		workflowForm = {
-			name: wf.name,
-			tasks_json: JSON.stringify(wf.tasks_json ?? [], null, 2),
-			trip_policy_json: JSON.stringify(wf.trip_policy_json ?? {}, null, 2)
-		};
+		workflowForm = { name: wf.name };
+		workflowTasks = wf.tasks_json ?? [];
+		workflowPolicy = { ...defaultPolicy(), ...(wf.trip_policy_json ?? {}) };
+		workflowJsonMode = false;
 	}
 
 	async function deleteWorkflow(wfId: number) {
@@ -558,7 +620,7 @@ exp = Experiment(name="${name}", description="")
 	// ── lifecycle ─────────────────────────────────────────────────
 	onMount(async () => {
 		await fetchExperiment();
-		await Promise.all([fetchWorkflows(), fetchSchedules(), fetchArtifacts(), fetchJobs(), fetchScripts(), fetchMembers(), fetchMemberCandidates(), loadDetectorNames(), loadVersions()]);
+		await Promise.all([fetchWorkflows(), fetchSchedules(), fetchArtifacts(), fetchJobs(), fetchScripts(), fetchMembers(), fetchMemberCandidates(), loadDetectorNames(), loadVersions(), loadTaskTypes()]);
 		await pollDashboard();
 		connectWs();
 		pollTimer = setInterval(pollDashboard, 2000);
@@ -785,16 +847,46 @@ exp = Experiment(name="${name}", description="")
 						</table>
 					</div>
 					<div class="card mt-3 bg-base-200">
-						<div class="card-body gap-2">
+						<div class="card-body gap-3">
 							<h3 class="font-semibold">{editingWorkflowId ? 'Edit workflow' : 'New workflow'}</h3>
 							<input class="input input-bordered w-full" placeholder="Workflow name" bind:value={workflowForm.name} />
-							<label class="text-xs opacity-60">Tasks JSON ([{'{'}"type": ..., "params": {'{'}}{'}'}])</label>
-							<textarea class="textarea textarea-bordered h-32 w-full font-mono text-xs" bind:value={workflowForm.tasks_json}></textarea>
-							<label class="text-xs opacity-60">Trip policy JSON</label>
-							<textarea class="textarea textarea-bordered h-16 w-full font-mono text-xs" bind:value={workflowForm.trip_policy_json}></textarea>
+
+							<div class="flex items-center justify-between">
+								<span class="text-sm font-semibold">Tasks</span>
+								<label class="label cursor-pointer justify-end gap-2">
+									<span class="label-text text-xs">{workflowJsonMode ? 'JSON editor' : 'Builder'}</span>
+									<input type="checkbox" class="toggle toggle-sm" checked={workflowJsonMode} onchange={toggleWorkflowJson} />
+								</label>
+							</div>
+							{#if workflowJsonMode}
+								<label class="text-xs opacity-60">Tasks JSON</label>
+								<textarea class="textarea textarea-bordered h-40 w-full font-mono text-xs" bind:value={workflowJson.tasks}></textarea>
+							{:else}
+								<WorkflowBuilder bind:tasks={workflowTasks} {taskTypes} />
+							{/if}
+
+							<span class="text-sm font-semibold">HV policy at workflow end</span>
+							{#if workflowJsonMode}
+								<label class="text-xs opacity-60">Policy JSON</label>
+								<textarea class="textarea textarea-bordered h-20 w-full font-mono text-xs" bind:value={workflowJson.policy}></textarea>
+							{:else}
+								<div class="grid gap-2 md:grid-cols-3">
+									{#each POLICY_OPTIONS as option (option.key)}
+										<label class="form-control">
+											<span class="label-text text-xs">{option.label}</span>
+											<select class="select select-bordered select-sm" bind:value={workflowPolicy[option.key]}>
+												{#each POLICY_ACTIONS as action (action.value)}
+													<option value={action.value}>{action.label}</option>
+												{/each}
+											</select>
+										</label>
+									{/each}
+								</div>
+							{/if}
+
 							<div class="flex gap-2">
 								<button class="btn btn-primary btn-sm" onclick={saveWorkflow}>Save workflow</button>
-								{#if editingWorkflowId}<button class="btn btn-ghost btn-sm" onclick={() => (editingWorkflowId = null)}>Cancel edit</button>{/if}
+								{#if editingWorkflowId}<button class="btn btn-ghost btn-sm" onclick={resetWorkflowForm}>Cancel edit</button>{/if}
 							</div>
 						</div>
 					</div>
