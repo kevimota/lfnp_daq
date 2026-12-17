@@ -310,6 +310,54 @@ def workflow_file_download(workflow_run_id: int, name: str):
     return FileResponse(path, filename=path.name)
 
 
+@router.get("/workflow-runs/{workflow_run_id}/download")
+def workflow_download(workflow_run_id: int):
+    """Zip the whole run directory, cached until its contents change."""
+    import json
+    import os
+    import threading
+    import zipfile
+
+    from .files import _cache_root, _run_fingerprint
+
+    base = _workflow_path(workflow_run_id)
+    cache = Path(_cache_root())
+    zip_path = cache / f"workflow_{workflow_run_id}.zip"
+    meta_path = cache / f"workflow_{workflow_run_id}.json"
+    fingerprint = _run_fingerprint(str(base))
+
+    if zip_path.is_file() and meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text())
+            if (
+                meta.get("fingerprint") == fingerprint
+                and meta.get("size") == zip_path.stat().st_size
+            ):
+                return FileResponse(zip_path, filename=f"workflow_{workflow_run_id}.zip")
+        except (OSError, ValueError):
+            pass
+
+    tmp_path = zip_path.with_name(
+        f"{zip_path.name}.tmp.{os.getpid()}.{threading.get_ident()}"
+    )
+    try:
+        # ZIP_STORED: ROOT files are already compressed.
+        with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_STORED) as archive:
+            for path in sorted(base.rglob("*")):
+                if path.is_file():
+                    archive.write(path, path.relative_to(base))
+        os.replace(tmp_path, zip_path)
+        meta_path.write_text(
+            json.dumps({"fingerprint": fingerprint, "size": zip_path.stat().st_size})
+        )
+    finally:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+    return FileResponse(zip_path, filename=f"workflow_{workflow_run_id}.zip")
+
+
 def _reviewed_by(value: Optional[str]):
     if not value:
         return None

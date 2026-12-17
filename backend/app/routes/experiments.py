@@ -708,6 +708,21 @@ async def download_workflow_run_file(
     return await _stream_from_daq(url, "application/octet-stream", filename=basename)
 
 
+@router.get("/{experiment_id}/workflow-runs/{wfr_id}/download")
+async def download_workflow_run_archive(
+    experiment_id: int,
+    wfr_id: int,
+    session: SessionDep,
+    current_user: User = Depends(get_current_user_from_query),
+):
+    _require_experiment(session, experiment_id, current_user)
+    _get_run(session, experiment_id, wfr_id)
+    from .daq import _stream_from_daq
+
+    url = f"{config.DAQ_URL}/daq/experiments/workflow-runs/{wfr_id}/download"
+    return await _stream_from_daq(url, "application/zip", filename=f"workflow_{wfr_id}.zip")
+
+
 # ── schedules ─────────────────────────────────────────────────────
 
 

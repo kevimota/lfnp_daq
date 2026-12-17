@@ -785,3 +785,19 @@ def test_workflow_files_for_finished_run(monkeypatch, tmp_path):
     file = client.get("/daq/experiments/workflow-runs/55/files/run_000001.root")
     assert file.status_code == 200 and file.content == b"root"
     assert client.get("/daq/experiments/workflow-runs/999/files").status_code == 404
+
+    import io
+    import zipfile
+
+    def _fake_cache_root():
+        path = tmp_path / "cache"
+        path.mkdir(exist_ok=True)
+        return str(path)
+
+    monkeypatch.setattr("daq.api.files._cache_root", _fake_cache_root)
+    archive = client.get("/daq/experiments/workflow-runs/55/download")
+    assert archive.status_code == 200, archive.text
+    with zipfile.ZipFile(io.BytesIO(archive.content)) as zf:
+        assert set(zf.namelist()) == {"run_000001.root", "manifest.json"}
+    # Cached: a second download of the unchanged directory is served again.
+    assert client.get("/daq/experiments/workflow-runs/55/download").status_code == 200
