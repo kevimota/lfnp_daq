@@ -211,23 +211,19 @@ class ApplyDetectorStateTask(Task):
                 for ps_id, slot, channel in power_on_commands:
                     ps_iface = ps_interfaces[ps_id]
                     try:
-                        # Safety check: verify Pw status if requested
-                        if params.check_pwr_on:
-                            try:
-                                status = ps_iface.read_status(slot, channel)
-                                if not status.get("is_on", False):
-                                    ps_iface.power_on(slot, channel)
-                                    _LOG.info("Powered ON PS%d ch%d/%d", ps_id, slot, channel)
-                            except Exception as e:
-                                _LOG.warning("Failed to check/power on channel: %s", e)
-                        
+                        # Pw is idempotent; never trust a stale status bit here.
+                        ps_iface.power_on(slot, channel)
                     except Exception as e:
-                        _LOG.error("Failed to power on: %s", e)
+                        _LOG.error("Failed to power on PS%d ch%d/%d: %s", ps_id, slot, channel, e)
                         context.task_fsm.fail(str(e))
                         return {
                             "success": False,
                             "error": f"Failed to power on PS{ps_id} ch{slot}/{channel}: {e}",
                         }
+                if params.check_pwr_on:
+                    await self._verify_all_powered_on(
+                        ps_interfaces, power_on_commands
+                    )
 
             elif params.target_state == "off":
                 # For "off", we wait for ramps first, then power off
@@ -261,6 +257,7 @@ class ApplyDetectorStateTask(Task):
                     voltage_commands,
                     params.ramp_timeout_seconds,
                     context,
+                    ensure_on=True,
                 )
 
             # Transition to FINISHED
@@ -381,12 +378,59 @@ class ApplyDetectorStateTask(Task):
             except Exception as exc:
                 _LOG.warning("Failed to notify HV adjustment warning: %s", exc)
 
+    async def _verify_all_powered_on(
+        self,
+        ps_interfaces: dict,
+        commands: list[tuple[int, int, int]],
+        attempts: int = 5,
+        interval: float = 0.5,
+    ) -> None:
+        """Confirm Pw asserted for every channel, retrying power-on briefly."""
+        pending = list(commands)
+        for _ in range(attempts):
+            still = []
+            for ps_id, slot, channel in pending:
+                ps_iface = ps_interfaces[ps_id]
+                try:
+                    status = ps_iface.read_status(slot, channel)
+                except Exception as exc:
+                    _LOG.warning(
+                        "Failed to read Pw for PS%d ch%d/%d: %s", ps_id, slot, channel, exc
+                    )
+                    still.append((ps_id, slot, channel))
+                    continue
+                if (
+                    status.get("tripped")
+                    or status.get("overcurrent")
+                    or status.get("overvoltage")
+                ):
+                    raise HVTripError(
+                        f"Channel PS{ps_id} ch{slot}/{channel} tripped while powering on"
+                    )
+                if status.get("is_on", False):
+                    continue
+                try:
+                    ps_iface.power_on(slot, channel)
+                except Exception as exc:
+                    _LOG.warning(
+                        "Power on retry failed for PS%d ch%d/%d: %s",
+                        ps_id, slot, channel, exc,
+                    )
+                still.append((ps_id, slot, channel))
+            pending = still
+            if not pending:
+                return
+            await asyncio.sleep(interval)
+        details = ", ".join(f"PS{p} ch{s}/{c}" for p, s, c in pending)
+        raise RuntimeError(f"Channel(s) did not power on: {details}")
+
     async def _wait_for_all_ramps(
         self,
         ps_interfaces: dict,
         voltage_commands: list[tuple],
         timeout: float,
         context: TaskContext,
+        ensure_on: bool = False,
     ) -> None:
         """Wait for all channels to ramp to their target voltages.
         
@@ -461,6 +505,23 @@ class ApplyDetectorStateTask(Task):
                     raise HVTripError(
                         f"Channel PS{ps_id} ch{slot}/{channel} tripped during ramp"
                     )
+
+                if ensure_on and not hw_status.get("is_on", False):
+                    try:
+                        ps_iface.power_on(slot, channel)
+                    except Exception as exc:
+                        _LOG.warning(
+                            "Power on failed for PS%d ch%d/%d during ramp wait: %s",
+                            ps_id, slot, channel, exc,
+                        )
+                    all_complete = False
+                    incomplete_channels.append({
+                        "ps_id": ps_id,
+                        "slot": slot,
+                        "channel": channel,
+                        "error": "channel is off",
+                    })
+                    continue
 
                 # Check if ramping
                 is_ramping = hw_status.get("ramping_up", False) or hw_status.get("ramping_down", False)

@@ -1216,3 +1216,89 @@ async def test_apply_state_retries_transient_caen_error(monkeypatch):
 
     assert result["success"] is True, result
     assert ps._failed is True
+
+
+class _LazyPowerPS(SimCaenPS):
+    """Reports is_on=False until Pw is explicitly commanded."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.power_on_calls = 0
+
+    def read_status(self, slot, channel):
+        status = super().read_status(slot, channel)
+        if self.power_on_calls == 0:
+            status["is_on"] = False
+        return status
+
+    def power_on(self, slot, channel):
+        self.power_on_calls += 1
+        super().power_on(slot, channel)
+
+
+class _StuckOffPS(SimCaenPS):
+    """Pw never asserts, no matter how often it is commanded."""
+
+    def power_on(self, slot, channel):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_apply_state_powers_on_before_ramping(monkeypatch):
+    detector, channels, experiment = _apply_state_setup()
+    monkeypatch.setattr(
+        "daq.core.db.get_session",
+        lambda: _FakeDBSession(detector, channels),
+    )
+    ps = _LazyPowerPS(n_channels=8, svmax=3000.0, ramp_rate=50000.0)
+    ctx = TaskContext(
+        task_fsm=TaskFSM(),
+        resource_arbiter=ResourceArbiter(),
+        workflow_run_id=6,
+        task_run_id=6007,
+        data_path="/tmp",
+        hardware_handles={
+            "experiment": experiment,
+            "ps_interfaces": {1: ps},
+        },
+    )
+    task = ApplyDetectorStateTask(
+        task_run_id=6007,
+        params={"detector_names": ["TestDet"], "target_state": "standby"},
+    )
+
+    result = await task.execute(ctx)
+
+    assert result["success"] is True, result
+    assert ps.power_on_calls >= 1
+    assert ps.read_status(0, 1)["is_on"] is True
+
+
+@pytest.mark.asyncio
+async def test_apply_state_reports_channel_that_never_powers_on(monkeypatch):
+    detector, channels, experiment = _apply_state_setup()
+    monkeypatch.setattr(
+        "daq.core.db.get_session",
+        lambda: _FakeDBSession(detector, channels),
+    )
+    ps = _StuckOffPS(n_channels=8, svmax=3000.0, ramp_rate=50000.0)
+    ctx = TaskContext(
+        task_fsm=TaskFSM(),
+        resource_arbiter=ResourceArbiter(),
+        workflow_run_id=6,
+        task_run_id=6008,
+        data_path="/tmp",
+        hardware_handles={
+            "experiment": experiment,
+            "ps_interfaces": {1: ps},
+        },
+    )
+    task = ApplyDetectorStateTask(
+        task_run_id=6008,
+        params={"detector_names": ["TestDet"], "target_state": "standby"},
+    )
+
+    result = await task.execute(ctx)
+
+    assert result["success"] is False
+    assert "did not power on" in result["error"]
