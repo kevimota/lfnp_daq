@@ -281,6 +281,40 @@ class WorkflowOrchestrator:
         """Get workflow context by run ID."""
         return self._workflows.get(workflow_run_id)
 
+    def _state_payload(self, ctx: WorkflowContext) -> dict:
+        return {
+            "type": "experiment_state",
+            "experiment_id": ctx.experiment_id,
+            "workflows": [
+                {
+                    "workflow_run_id": ctx.workflow_run_id,
+                    "state": ctx.experiment_fsm.state.value,
+                    "task_state": ctx.task_fsm.state.value,
+                    "current_task_type": ctx.current_task_type,
+                }
+            ],
+        }
+
+    async def _broadcast_state(self, ctx: WorkflowContext) -> None:
+        """Send the current state; doubles as a WebSocket heartbeat.
+
+        A hung client must never stall the workflow, hence the timeout.
+        """
+        try:
+            await asyncio.wait_for(
+                ctx.broadcaster.broadcast(self._state_payload(ctx)), timeout=2.0
+            )
+        except Exception:
+            pass
+
+    async def _broadcast_state_loop(self, ctx: WorkflowContext) -> None:
+        try:
+            while True:
+                await self._broadcast_state(ctx)
+                await asyncio.sleep(5.0)
+        except asyncio.CancelledError:
+            pass
+
     def list_active(self) -> list[int]:
         """List active workflow run IDs."""
         return list(self._workflows.keys())
@@ -412,6 +446,7 @@ class WorkflowOrchestrator:
         """Execute workflow tasks in sequence."""
         token = _current_workflow_run.set(ctx.workflow_run_id)
         log_handler = _attach_workflow_log(ctx)
+        state_task = asyncio.create_task(self._broadcast_state_loop(ctx))
         try:
             task_registry = get_task_registry()
 
@@ -560,6 +595,9 @@ class WorkflowOrchestrator:
             self._arbiter.release_all(ctx.workflow_run_id)
             # Remove from active workflows
             self._workflows.pop(ctx.workflow_run_id, None)
+            state_task.cancel()
+            await asyncio.gather(state_task, return_exceptions=True)
+            await self._broadcast_state(ctx)
             _current_workflow_run.reset(token)
             _detach_workflow_log(log_handler)
 

@@ -801,3 +801,32 @@ def test_workflow_files_for_finished_run(monkeypatch, tmp_path):
         assert set(zf.namelist()) == {"run_000001.root", "manifest.json"}
     # Cached: a second download of the unchanged directory is served again.
     assert client.get("/daq/experiments/workflow-runs/55/download").status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_workflow_broadcasts_state_heartbeat(tmp_path):
+    class _Client:
+        def __init__(self):
+            self.messages = []
+
+        async def send_text(self, message):
+            self.messages.append(message)
+
+    experiment = Experiment(name="HbExp")
+    experiment.add_detector(DetectorRef(name="TestDet"))
+    orchestrator = WorkflowOrchestrator(data_path=str(tmp_path), notifier=_FakeNotifier())
+    client = _Client()
+    orchestrator.broadcaster_for(7).add_client(client)
+
+    ctx = orchestrator.start_workflow(
+        experiment_id=7, workflow_run_id=302, definition_version_id=1,
+        tasks=[{"type": "wait", "params": {"duration_seconds": 0.05}}],
+        experiment=experiment,
+    )
+    await asyncio.wait_for(ctx.task_task, timeout=10)
+
+    payloads = [json.loads(message) for message in client.messages]
+    assert payloads and all(p["type"] == "experiment_state" for p in payloads)
+    final = payloads[-1]["workflows"][0]
+    assert final["workflow_run_id"] == 302
+    assert final["state"] in ("completed", "stopped")
