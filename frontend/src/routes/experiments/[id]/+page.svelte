@@ -172,6 +172,7 @@
 	let editorValue = $state('');
 	let preview: any = $state(null);
 	let previewError: string | null = $state(null);
+	let previewSeq = 0;
 	let previewTimer: ReturnType<typeof setTimeout> | undefined;
 	let savingDefinition = $state(false);
 
@@ -210,6 +211,7 @@ exp = Experiment(name="${name}", description="")
 	}
 
 	async function runPreview() {
+		const seq = ++previewSeq;
 		if (!editorValue.trim()) {
 			preview = null;
 			previewError = null;
@@ -217,9 +219,11 @@ exp = Experiment(name="${name}", description="")
 		}
 		try {
 			const { data } = await api.post(`/experiments/${experimentId}/definitions/preview`, { source_py: editorValue });
+			if (seq !== previewSeq) return;
 			preview = data;
 			previewError = null;
 		} catch (err: any) {
+			if (seq !== previewSeq) return;
 			preview = null;
 			previewError = formatApiError(err, 'Preview failed');
 		}

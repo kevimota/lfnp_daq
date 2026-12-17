@@ -159,7 +159,7 @@ async def run_analysis_job(req: AnalysisJobRunRequest):
 async def preview(req: PreviewRequest):
     try:
         return await preview_definition(req.source_py)
-    except (LoaderError, SecurityViolation, TimeoutError) as exc:
+    except (LoaderError, SecurityViolation, SyntaxError, TimeoutError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
 
