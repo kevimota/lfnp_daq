@@ -1398,3 +1398,23 @@ async def test_stable_run_exit_ramp_is_bounded_and_progress_freezes(monkeypatch)
         first = scanner.progress()["elapsed_s"]
         await asyncio.sleep(0.05)
         assert scanner.progress()["elapsed_s"] == first
+
+
+@pytest.mark.asyncio
+async def test_settle_wait_matches_detector_tolerance():
+    from .safety import _wait_channels_settled
+
+    class _PS:
+        def read_status(self, slot, channel):
+            return {"is_on": True}
+
+        def read_voltage(self, slot, channel):
+            return 504.0
+
+    channel = SimpleNamespace(
+        power_supply_id=1, slot=0, channel=0, standby_value=500.0
+    )
+    started = time.monotonic()
+    await _wait_channels_settled(_PS(), [channel], "standby", timeout=10.0)
+    # 4 V off at a 500 V target is within the detector-display tolerance.
+    assert time.monotonic() - started < 2

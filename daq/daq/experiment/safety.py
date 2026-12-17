@@ -319,6 +319,7 @@ async def _wait_channels_settled(
     deadline = time.monotonic() + timeout
     pending = list(channels)
     near_target: dict[tuple, int] = {}
+    last_seen: dict[tuple, tuple[float, float, bool]] = {}
     while pending and time.monotonic() < deadline:
         if abort is not None and abort():
             _LOG.info("Safe-state ramp: settle wait aborted")
@@ -333,9 +334,17 @@ async def _wait_channels_settled(
                 continue
             vmon = ps_iface.read_voltage(ch.slot, ch.channel)
             key = (ch.power_supply_id, ch.slot, ch.channel)
-            close = abs(vmon - target) <= tolerance
-            if close and not (status.get("ramping_up") or status.get("ramping_down")):
+            # Match the detector-state display (backend detector_logic): the
+            # regulation offset grows with the setpoint, so a flat 1 V is too
+            # strict and contradicts the UI badge.
+            tolerance_v = max(tolerance, abs(target) * 0.10)
+            ramping = bool(
+                status.get("ramping_up") or status.get("ramping_down")
+            )
+            close = abs(vmon - target) <= tolerance_v
+            if close and not ramping:
                 near_target.pop(key, None)
+                last_seen.pop(key, None)
                 continue
             # The CAEN ramping bit can stick after VMon reached the target;
             # only trust it as settled after two consecutive in-tolerance reads.
@@ -345,19 +354,27 @@ async def _wait_channels_settled(
                     continue
             else:
                 near_target[key] = 0
+            last_seen[key] = (vmon, target, ramping)
             still.append(ch)
         pending = still
         if pending:
             await asyncio.sleep(0.5)
     if pending:
-        details = ", ".join(
-            f"PS{ch.power_supply_id} ch{ch.slot}/{ch.channel}" for ch in pending
-        )
+        def _describe(ch) -> str:
+            vmon, target, ramping = last_seen.get(
+                (ch.power_supply_id, ch.slot, ch.channel),
+                (float("nan"), float("nan"), None),
+            )
+            return (
+                f"PS{ch.power_supply_id} ch{ch.slot}/{ch.channel} "
+                f"(VMon {vmon:.1f}, target {target:.1f}, ramping={ramping})"
+            )
+
         _LOG.warning(
-            "Safe-state ramp: %d channel(s) still moving after %.0fs: %s",
+            "Safe-state ramp: %d channel(s) not settled after %.0fs: %s",
             len(pending),
             timeout,
-            details,
+            ", ".join(_describe(ch) for ch in pending),
         )
 
 
