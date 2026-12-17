@@ -24,6 +24,7 @@ from daq.experiment.safety import (
 )
 from daq.experiment.tasks import TaskContext
 from daq.experiment.fsm import TaskFSM, TaskState
+from daq.experiment.arbiter import ResourceArbiter
 
 
 def test_apply_detector_state_params():
@@ -116,6 +117,50 @@ def test_wait_task_no_resources():
     print("  ✓ Wait task requires no resources")
 
     print("  ✓ PASSED\n")
+
+
+@pytest.mark.asyncio
+async def test_wait_task_runs_from_pending():
+    """A fresh task FSM must be able to run a wait task to completion."""
+    fsm = TaskFSM()
+    ctx = TaskContext(
+        task_fsm=fsm,
+        resource_arbiter=ResourceArbiter(),
+        workflow_run_id=1,
+        task_run_id=1,
+        data_path="/tmp",
+    )
+    task = WaitTask(task_run_id=1, params={"duration_seconds": 0.01})
+
+    result = await task.execute(ctx)
+
+    assert result["success"] is True, result
+    assert fsm.state == TaskState.FINISHED
+
+
+@pytest.mark.asyncio
+async def test_wait_task_interrupted_by_stop():
+    """Stopping the task FSM interrupts an interruptible wait."""
+    fsm = TaskFSM()
+    ctx = TaskContext(
+        task_fsm=fsm,
+        resource_arbiter=ResourceArbiter(),
+        workflow_run_id=1,
+        task_run_id=1,
+        data_path="/tmp",
+    )
+    task = WaitTask(task_run_id=1, params={"duration_seconds": 30.0})
+
+    async def stop_soon():
+        await asyncio.sleep(0.05)
+        fsm.stop()
+
+    stopper = asyncio.create_task(stop_soon())
+    result = await task.execute(ctx)
+    await stopper
+
+    assert result["success"] is False
+    assert result.get("stopped") is True
 
 
 def test_apply_state_task_resources():

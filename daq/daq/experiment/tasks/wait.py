@@ -8,6 +8,7 @@ import logging
 
 from pydantic import BaseModel, Field
 
+from ..fsm import TaskState
 from ..tasks import Task, TaskContext
 
 _LOG = logging.getLogger("daq.experiment.wait")
@@ -37,6 +38,8 @@ class WaitTask(Task):
         _LOG.info("Waiting for %.1f seconds", params.duration_seconds)
 
         # Transition to WAITING
+        if not context.task_fsm.configure():
+            raise RuntimeError(f"Cannot transition to CONFIGURING from {context.task_fsm.state}")
         if not context.task_fsm.wait():
             raise RuntimeError(f"Cannot transition to WAITING from {context.task_fsm.state}")
 
@@ -48,7 +51,7 @@ class WaitTask(Task):
                 # Check if interrupted
                 if params.interruptible:
                     state = context.task_fsm.state
-                    if state in ["STOPPED", "TRIPPED"]:
+                    if state in (TaskState.STOPPED, TaskState.TRIPPED):
                         _LOG.info("Wait interrupted by state change to %s", state)
                         return {
                             "success": False,

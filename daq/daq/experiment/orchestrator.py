@@ -163,6 +163,7 @@ class WorkflowOrchestrator:
             scanner = ctx.task_context.hardware_handles.get("scanner")
             if scanner:
                 scanner.stop()
+        ctx.task_fsm.stop()
 
         # Request FSM stop
         if ctx.experiment_fsm.state == ExperimentState.RUNNING:

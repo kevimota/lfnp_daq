@@ -227,7 +227,7 @@ class TaskFSM:
 
     def finish(self) -> bool:
         """Mark task as finished."""
-        if self._state != TaskState.ACQUIRING:
+        if self._state not in (TaskState.ACQUIRING, TaskState.WAITING):
             return False
         self._state = TaskState.FINISHED
         return True
