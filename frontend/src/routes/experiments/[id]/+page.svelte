@@ -76,6 +76,18 @@
 		return map[status ?? ''] ?? 'badge-ghost';
 	}
 
+	function fmtNumber(value: any): string {
+		return value === null || value === undefined ? '—' : Number(value).toFixed(2);
+	}
+
+	function fmtTime(value: any): string {
+		if (!value) return '—';
+		const date = new Date(value);
+		if (Number.isNaN(date.getTime())) return String(value);
+		const pad = (n: number) => String(n).padStart(2, '0');
+		return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+	}
+
 	async function fetchExperiment() {
 		try {
 			const { data } = await api.get(`/experiments/${experimentId}`);
@@ -844,7 +856,7 @@ exp = Experiment(name="${name}", description="")
 															<td>{ch.label || ch.channel}</td>
 															<td>{ch.vset ?? '—'}</td>
 															<td>{ch.vmon ?? '—'}</td>
-															<td>{ch.imon ?? '—'}</td>
+															<td>{fmtNumber(ch.imon)}</td>
 															<td><span class="badge badge-xs {ch.tripped ? 'badge-error' : ch.ramping ? 'badge-warning' : ch.is_on ? 'badge-success' : 'badge-neutral'}">{ch.tripped ? 'trip' : ch.ramping ? 'ramping' : ch.is_on ? 'on' : 'off'}</span></td>
 														</tr>
 													{/each}
@@ -1027,21 +1039,20 @@ exp = Experiment(name="${name}", description="")
 
 				<div>
 					<h2 class="mb-2 text-lg font-semibold">Runs</h2>
-					<div class="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+					<div class="max-h-96 overflow-auto rounded-box border border-base-300 bg-base-100">
 						<table class="table-zebra table w-full">
-							<thead><tr><th>Run</th><th>Workflow</th><th>Status</th><th>Started</th><th>Data path</th><th></th></tr></thead>
+							<thead class="sticky top-0 z-10 bg-base-100"><tr><th>Run</th><th>Workflow</th><th>Status</th><th>Started</th><th></th></tr></thead>
 							<tbody>
 								{#each runs as run (run.id)}
 									<tr class="cursor-pointer" class:bg-base-200={selectedRunId === run.id} onclick={() => (selectedRunId = run.id)}>
 										<td>#{run.id}</td>
 										<td>{workflows.find((w: any) => w.id === run.workflow_id)?.name ?? run.workflow_id ?? '—'}</td>
 										<td><span class="badge {badge(run.effective_status)}">{run.effective_status}</span></td>
-										<td>{run.started_at ?? '—'}</td>
-										<td class="max-w-64 truncate font-mono text-xs" title={run.data_path ?? ''}>{run.data_path ?? '—'}</td>
+										<td>{fmtTime(run.started_at)}</td>
 										<td><button class="btn btn-xs btn-ghost" onclick={(e) => { e.stopPropagation(); openRunDetails(run); }}>Files</button></td>
 									</tr>
 								{:else}
-									<tr><td colspan="6" class="opacity-60">No runs yet.</td></tr>
+									<tr><td colspan="5" class="opacity-60">No runs yet.</td></tr>
 								{/each}
 							</tbody>
 						</table>
