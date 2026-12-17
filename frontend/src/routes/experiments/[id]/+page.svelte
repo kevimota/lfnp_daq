@@ -727,7 +727,7 @@ exp = Experiment(name="${name}", description="")
 					</button>
 					<span class="text-xs opacity-60">Preview runs automatically as you type.</span>
 				</div>
-				<DefinitionEditor bind:value={editorValue} detectorNames={allDetectors.map((d: any) => d.name)} />
+				<DefinitionEditor bind:value={editorValue} detectors={allDetectors} />
 				{#if previewError}
 					<div class="alert alert-error">{previewError}</div>
 				{:else if preview}

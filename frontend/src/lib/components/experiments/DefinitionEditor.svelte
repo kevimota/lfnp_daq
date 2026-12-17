@@ -11,12 +11,25 @@
 		type CompletionResult
 	} from '@codemirror/autocomplete';
 
-	interface Props {
-		value?: string;
-		detectorNames?: string[];
+	interface DetectorChannel {
+		label?: string;
+		kind?: string;
+		working_value?: number;
+		unit?: string;
 	}
 
-	let { value = $bindable(''), detectorNames = [] }: Props = $props();
+	interface DetectorInfo {
+		name: string;
+		channels?: DetectorChannel[];
+	}
+
+	interface Props {
+		value?: string;
+		detectors?: DetectorInfo[];
+	}
+
+	let { value = $bindable(''), detectors = [] }: Props = $props();
+	const detectorNames = $derived(detectors.map((d) => d.name).filter(Boolean));
 
 	let editorEl: HTMLDivElement | null = null;
 	let view: EditorView | null = null;
@@ -379,8 +392,182 @@
 		return { className: top.className, tokenFrom: pos - trimmed.length, used };
 	}
 
+	interface WorkingValuesContext {
+		detectorName: string | null;
+		tokenFrom: number;
+		to: number;
+		quoted: boolean;
+		quote: string;
+		used: Set<string>;
+	}
+
+	function findDetectorRefOpen(text: string): number | null {
+		const stack: { name: string; open: number }[] = [];
+		let quote: string | null = null;
+		let escaped = false;
+		for (let i = 0; i < text.length; i++) {
+			const ch = text[i];
+			if (quote) {
+				if (escaped) escaped = false;
+				else if (ch === '\\') escaped = true;
+				else if (ch === quote) quote = null;
+				continue;
+			}
+			if (ch === '"' || ch === "'") {
+				quote = ch;
+				continue;
+			}
+			if (ch === '#') {
+				const nl = text.indexOf('\n', i);
+				if (nl === -1) break;
+				i = nl;
+				continue;
+			}
+			if (ch === '(') {
+				let j = i - 1;
+				while (j >= 0 && /\s/.test(text[j])) j--;
+				const end = j + 1;
+				while (j >= 0 && /[A-Za-z0-9_]/.test(text[j])) j--;
+				stack.push({ name: text.slice(j + 1, end), open: i });
+			} else if (ch === ')') {
+				stack.pop();
+			}
+		}
+		for (let i = stack.length - 1; i >= 0; i--) {
+			if (stack[i].name === 'DetectorRef') return stack[i].open;
+		}
+		return null;
+	}
+
+	function workingValuesContext(state: EditorState, pos: number): WorkingValuesContext | null {
+		const text = state.doc.sliceString(0, pos);
+		const callOpen = findDetectorRefOpen(text);
+		if (callOpen === null) return null;
+		const callText = text.slice(callOpen + 1);
+		const lastAssignment = [...callText.matchAll(/(?:^|[,(])\s*working_values\s*=\s*\{/g)].pop();
+		if (!lastAssignment) return null;
+		const braceOpen = callOpen + 1 + lastAssignment.index! + lastAssignment[0].length - 1;
+		const nameMatch = /(?:^|[,(])\s*name\s*=\s*(["'])((?:\\.|(?!\1).)*)\1/.exec(callText);
+		const detectorName = nameMatch ? nameMatch[2].replace(/\\(.)/g, '$1') : null;
+
+		let depth = 1;
+		let quote: string | null = null;
+		let quoteStart = -1;
+		let escaped = false;
+		let colonSeen = false;
+		let segmentStart = braceOpen + 1;
+		const used = new Set<string>();
+		const recordUsed = (segment: string) => {
+			const match = /^\s*(?:["']([^"']+)["']|([A-Za-z_]\w*))\s*:/.exec(segment);
+			if (match) used.add(match[1] ?? match[2]);
+		};
+
+		for (let i = braceOpen + 1; i < text.length; i++) {
+			const ch = text[i];
+			if (quote) {
+				if (escaped) escaped = false;
+				else if (ch === '\\') escaped = true;
+				else if (ch === quote) quote = null;
+				continue;
+			}
+			if (ch === '"' || ch === "'") {
+				quote = ch;
+				quoteStart = i;
+				escaped = false;
+				continue;
+			}
+			if (ch === '{' || ch === '[' || ch === '(') {
+				depth++;
+				continue;
+			}
+			if (ch === '}' || ch === ']' || ch === ')') {
+				depth--;
+				if (depth === 0) return null;
+				continue;
+			}
+			if (depth === 1 && ch === ':') colonSeen = true;
+			if (depth === 1 && ch === ',') {
+				recordUsed(text.slice(segmentStart, i));
+				segmentStart = i + 1;
+				colonSeen = false;
+			}
+		}
+
+		if (depth !== 1) return null;
+		if (quote) {
+			if (colonSeen) return null;
+			return { detectorName, tokenFrom: quoteStart + 1, to: pos, quoted: true, quote, used };
+		}
+		if (colonSeen) return null;
+		const current = text.slice(segmentStart, pos);
+		const trimmed = current.trim();
+		if (trimmed && !/^[A-Za-z_]\w*$/.test(trimmed)) return null;
+		return {
+			detectorName,
+			tokenFrom: pos - trimmed.length,
+			to: pos,
+			quoted: false,
+			quote: '"',
+			used
+		};
+	}
+
+	function channelDetail(channel: DetectorChannel): string {
+		const kind = channel.kind ? channel.kind.toUpperCase() : '';
+		const value =
+			channel.working_value !== undefined
+				? `${channel.working_value}${channel.unit ? ` ${channel.unit}` : ''}`
+				: '';
+		return [kind, value].filter(Boolean).join(' · ') || 'detector channel';
+	}
+
 	function completionSource(ctx: CompletionContext): CompletionResult | null {
 		const before = lineBefore(ctx.state, ctx.pos);
+		const workingValues = workingValuesContext(ctx.state, ctx.pos);
+		if (workingValues) {
+			const channels = (detectors.find((d) => d.name === workingValues.detectorName)?.channels ?? [])
+				.filter((channel) => channel.label && !workingValues.used.has(channel.label));
+			const seen = new Set<string>();
+			const options: Completion[] = [];
+			for (const channel of channels) {
+				const label = channel.label!;
+				if (seen.has(label)) continue;
+				seen.add(label);
+				options.push({
+					label,
+					type: 'property',
+					detail: channelDetail(channel),
+					apply: (view, _completion, from, to) => {
+						const pos = view.state.selection.main.head;
+						const current = workingValuesContext(view.state, pos);
+						const start = current ? current.tokenFrom : from;
+						const end = current ? current.to : pos;
+						if (current?.quoted) {
+							const hasClosing = view.state.doc.sliceString(pos, pos + 1) === current.quote;
+							view.dispatch({
+								changes: {
+									from: start,
+									to: end,
+									insert: hasClosing ? label : `${label}${current.quote}`
+								},
+								selection: { anchor: start + label.length + 1 },
+								userEvent: 'input.complete'
+							});
+						} else {
+							const insert = `"${label}"`;
+							view.dispatch({
+								changes: { from: start, to: end, insert },
+								selection: { anchor: start + insert.length },
+								userEvent: 'input.complete'
+							});
+						}
+					}
+				});
+			}
+			if (!options.length) return { from: workingValues.tokenFrom, to: workingValues.to, options: [] };
+			return { from: workingValues.tokenFrom, to: workingValues.to, options };
+		}
+
 		const quoted = quotedDetectorRange(before, ctx.pos);
 		if (quoted) {
 			if (!detectorNames.length) return null;
