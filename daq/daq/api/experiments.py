@@ -202,6 +202,25 @@ def _context_or_404(workflow_run_id: int):
     return ctx
 
 
+def _workflow_path(workflow_run_id: int) -> Path:
+    """Data directory for a workflow run, active or finished."""
+    ctx = get_orchestrator().get_context(workflow_run_id)
+    if ctx is not None:
+        return Path(ctx.data_path)
+    from ..core.db import get_session, WorkflowRun
+
+    with get_session() as session:
+        row = session.get(WorkflowRun, workflow_run_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Workflow run not found")
+    if not row.data_path:
+        raise HTTPException(status_code=404, detail="Workflow run has no data path")
+    path = Path(row.data_path)
+    if not path.is_dir():
+        raise HTTPException(status_code=404, detail="Workflow data directory not found")
+    return path
+
+
 @router.post("/workflow-runs/{workflow_run_id}/stop")
 def stop_workflow(workflow_run_id: int):
     ctx = _context_or_404(workflow_run_id)
@@ -241,8 +260,8 @@ def workflow_status(workflow_run_id: int):
     }
 
 
-def _run_file(ctx, name: str) -> Path:
-    base = Path(ctx.data_path).resolve()
+def _run_file(base: Path, name: str) -> Path:
+    base = Path(base).resolve()
     target = (base / name).resolve()
     if not str(target).startswith(str(base) + "/") and target != base:
         raise HTTPException(status_code=400, detail="Invalid file name")
@@ -251,8 +270,8 @@ def _run_file(ctx, name: str) -> Path:
 
 @router.get("/workflow-runs/{workflow_run_id}/manifest")
 def workflow_manifest(workflow_run_id: int):
-    ctx = _context_or_404(workflow_run_id)
-    path = Path(ctx.data_path) / "manifest.json"
+    base = _workflow_path(workflow_run_id)
+    path = base / "manifest.json"
     if not path.exists():
         raise HTTPException(status_code=404, detail="Manifest not found")
     import json
@@ -262,8 +281,8 @@ def workflow_manifest(workflow_run_id: int):
 
 @router.get("/workflow-runs/{workflow_run_id}/log")
 def workflow_log(workflow_run_id: int):
-    ctx = _context_or_404(workflow_run_id)
-    path = Path(ctx.data_path) / "daq.log"
+    base = _workflow_path(workflow_run_id)
+    path = base / "daq.log"
     if not path.exists():
         raise HTTPException(status_code=404, detail="Log not found")
     from fastapi.responses import PlainTextResponse
@@ -273,8 +292,7 @@ def workflow_log(workflow_run_id: int):
 
 @router.get("/workflow-runs/{workflow_run_id}/files")
 def workflow_files(workflow_run_id: int):
-    ctx = _context_or_404(workflow_run_id)
-    base = Path(ctx.data_path)
+    base = _workflow_path(workflow_run_id)
     files = []
     if base.exists():
         for path in sorted(base.rglob("*")):
@@ -285,8 +303,8 @@ def workflow_files(workflow_run_id: int):
 
 @router.get("/workflow-runs/{workflow_run_id}/files/{name:path}")
 def workflow_file_download(workflow_run_id: int, name: str):
-    ctx = _context_or_404(workflow_run_id)
-    path = _run_file(ctx, name)
+    base = _workflow_path(workflow_run_id)
+    path = _run_file(base, name)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(path, filename=path.name)

@@ -2,6 +2,7 @@ from datetime import datetime, UTC
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlmodel import select
 
 from ..routes.users import get_current_user
@@ -407,31 +408,38 @@ async def switch_off_detector(detector_id: int, session: SessionDep):
     return await _daq_post("/daq/detector/off", {"channels": refs})
 
 
-@router.get("/{detector_id}/status")
-async def detector_status(detector_id: int, session: SessionDep):
-    _get_detector(detector_id, session)
-    channels = _channels_for(detector_id, session)
-    live = [ch for ch in channels if not ch.is_orphaned]
-
+async def _daq_readings(
+    live: list[DetectorChannel],
+) -> tuple[dict[tuple[int, int, int], dict], str | None]:
+    """Read channel state for all live channels in one DAQ request."""
     readings: dict[tuple[int, int, int], dict] = {}
     daq_error = None
-    if live:
-        try:
-            data = await _daq_post(
-                "/daq/detector/status",
-                {"channels": _channel_refs(live)},
-                timeout=60,
+    if not live:
+        return readings, daq_error
+    try:
+        data = await _daq_post(
+            "/daq/detector/status",
+            {"channels": _channel_refs(live)},
+            timeout=60,
+        )
+        for entry in data.get("channels", []):
+            key = (
+                entry.get("power_supply_id"),
+                entry.get("slot"),
+                entry.get("channel"),
             )
-            for entry in data.get("channels", []):
-                key = (
-                    entry.get("power_supply_id"),
-                    entry.get("slot"),
-                    entry.get("channel"),
-                )
-                readings[key] = entry
-        except HTTPException as exc:
-            daq_error = exc.detail
+            readings[key] = entry
+    except HTTPException as exc:
+        daq_error = exc.detail
+    return readings, daq_error
 
+
+def _status_payload(
+    detector_id: int,
+    channels: list[DetectorChannel],
+    readings: dict[tuple[int, int, int], dict],
+    daq_error: str | None,
+) -> dict:
     def channel_entry(channel: DetectorChannel) -> dict:
         entry = {
             "id": channel.id,
@@ -477,10 +485,46 @@ async def detector_status(detector_id: int, session: SessionDep):
             entry[key] = reading.get(key)
         return entry
 
+    live = [ch for ch in channels if not ch.is_orphaned]
     return {
         "detector_id": detector_id,
         "state": derive_detector_state(live, readings),
         "error": daq_error,
         "channels": [channel_entry(ch) for ch in channels],
+    }
+
+
+@router.get("/{detector_id}/status")
+async def detector_status(detector_id: int, session: SessionDep):
+    _get_detector(detector_id, session)
+    channels = _channels_for(detector_id, session)
+    readings, daq_error = await _daq_readings(
+        [ch for ch in channels if not ch.is_orphaned]
+    )
+    return _status_payload(detector_id, channels, readings, daq_error)
+
+
+class DetectorStatusRequest(BaseModel):
+    detector_ids: list[int] = []
+
+
+@router.post("/status")
+async def detector_status_batch(req: DetectorStatusRequest, session: SessionDep):
+    """Status for several detectors with a single DAQ request."""
+    channels_by_id: dict[int, list[DetectorChannel]] = {}
+    live: list[DetectorChannel] = []
+    for detector_id in req.detector_ids:
+        _get_detector(detector_id, session)
+        channels = _channels_for(detector_id, session)
+        channels_by_id[detector_id] = channels
+        live.extend(ch for ch in channels if not ch.is_orphaned)
+    readings, daq_error = await _daq_readings(live)
+    return {
+        "detectors": {
+            str(detector_id): _status_payload(
+                detector_id, channels, readings, daq_error
+            )
+            for detector_id, channels in channels_by_id.items()
+        }
     }
 

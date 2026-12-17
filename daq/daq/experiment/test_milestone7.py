@@ -713,3 +713,75 @@ def test_task_types_endpoint_lists_registered_tasks():
     assert "stable_run" in types
     assert "duration_s" in types["stable_run"]["properties"]
     assert "detector_names" in types["apply_detector_state"]["properties"]
+
+
+@pytest.mark.asyncio
+async def test_broadcaster_shared_per_experiment_and_workflow_log(tmp_path):
+    import logging
+
+    experiment = Experiment(name="LogExp")
+    experiment.add_detector(DetectorRef(name="TestDet"))
+    orchestrator = WorkflowOrchestrator(data_path=str(tmp_path), notifier=_FakeNotifier())
+    shared = orchestrator.broadcaster_for(7)
+
+    daq_logger = logging.getLogger("daq")
+    old_level = daq_logger.level
+    daq_logger.setLevel(logging.INFO)
+    try:
+        ctx = orchestrator.start_workflow(
+            experiment_id=7, workflow_run_id=301, definition_version_id=1,
+            tasks=[{"type": "wait", "params": {"duration_seconds": 0.01}}],
+            experiment=experiment,
+        )
+
+        assert ctx.broadcaster is shared
+        await asyncio.wait_for(ctx.task_task, timeout=10)
+    finally:
+        daq_logger.setLevel(old_level)
+    assert orchestrator.broadcaster_for(7) is shared
+    assert orchestrator.broadcaster_for(8) is not shared
+    log = (Path(ctx.data_path) / "daq.log").read_text()
+    assert "Waiting for" in log
+
+
+def test_workflow_files_for_finished_run(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from ..api import experiments as api_experiments
+    from ..core.db import WorkflowRun
+
+    run_dir = tmp_path / "wfr_55"
+    run_dir.mkdir()
+    (run_dir / "run_000001.root").write_bytes(b"root")
+    (run_dir / "manifest.json").write_text("{}")
+
+    class _Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, model, ident):
+            if model is WorkflowRun and ident == 55:
+                return SimpleNamespace(data_path=str(run_dir))
+            return None
+
+    monkeypatch.setattr("daq.core.db.get_session", lambda: _Session())
+
+    class _Orch:
+        def get_context(self, workflow_run_id):
+            return None
+
+    monkeypatch.setattr(api_experiments, "get_orchestrator", lambda: _Orch())
+
+    app = FastAPI()
+    app.include_router(api_experiments.router, prefix="/daq")
+    client = TestClient(app, raise_server_exceptions=False)
+
+    resp = client.get("/daq/experiments/workflow-runs/55/files")
+    assert resp.status_code == 200, resp.text
+    assert {f["name"] for f in resp.json()} == {"run_000001.root", "manifest.json"}
+    file = client.get("/daq/experiments/workflow-runs/55/files/run_000001.root")
+    assert file.status_code == 200 and file.content == b"root"
+    assert client.get("/daq/experiments/workflow-runs/999/files").status_code == 404

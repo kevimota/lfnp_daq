@@ -265,3 +265,30 @@ def test_analysis_job_create_is_pending(monkeypatch):
     assert run_calls[0][2]["files"] == ["/data/daq/x.root"]
     scripts = client.get("/experiments/analysis-scripts").json()
     assert [s["name"] for s in scripts] == ["iv_knee_finder"]
+
+
+def test_workflow_run_files_and_status_scaling(monkeypatch):
+    client, session, holder, calls = _make_client(monkeypatch)
+    exp = _create_experiment(client)
+    exp_id = exp["id"]
+    runs = []
+    for status in ("completed", "running"):
+        run = WorkflowRun(experiment_id=exp_id, status=status, trigger_source="manual")
+        session.add(run)
+        session.commit()
+        session.refresh(run)
+        runs.append(run)
+
+    calls.clear()
+    resp = client.get(f"/experiments/{exp_id}/workflow-runs")
+    assert resp.status_code == 200, resp.text
+    # Only the active run asks the DAQ for live status.
+    status_calls = [c[1] for c in calls if c[1].endswith("/status")]
+    assert status_calls == [f"/workflow-runs/{runs[1].id}/status"]
+
+    limited = client.get(f"/experiments/{exp_id}/workflow-runs?limit=1")
+    assert [r["id"] for r in limited.json()] == [runs[1].id]
+
+    files = client.get(f"/experiments/{exp_id}/workflow-runs/{runs[0].id}/files")
+    assert files.status_code == 200, files.text
+    assert ("GET", f"/workflow-runs/{runs[0].id}/files", None) in calls

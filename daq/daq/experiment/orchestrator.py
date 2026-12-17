@@ -5,10 +5,13 @@ in sequence, handling pauses/stops, and coordinating with the resource arbiter.
 """
 
 import asyncio
+import contextvars
 import inspect
 import logging
 import os
 from datetime import datetime, UTC
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import Optional, Any
 
 from . import db_log
@@ -34,6 +37,41 @@ def normalize_trip_policy(policy: Optional[dict] = None) -> dict[str, str]:
         if action in POLICY_ACTIONS:
             normalized[key] = action
     return normalized
+
+
+_current_workflow_run: contextvars.ContextVar[Optional[int]] = contextvars.ContextVar(
+    "current_workflow_run", default=None
+)
+
+
+class _WorkflowLogFilter(logging.Filter):
+    """Only pass records logged while this workflow is the current one."""
+
+    def __init__(self, workflow_run_id: int):
+        super().__init__()
+        self.workflow_run_id = workflow_run_id
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return _current_workflow_run.get() == self.workflow_run_id
+
+
+def _attach_workflow_log(ctx: "WorkflowContext") -> logging.Handler:
+    """Append this workflow's DAQ log records to ``<data_path>/daq.log``."""
+    handler = RotatingFileHandler(
+        Path(ctx.data_path) / "daq.log", maxBytes=10 * 1024 * 1024, backupCount=2
+    )
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    )
+    handler.addFilter(_WorkflowLogFilter(ctx.workflow_run_id))
+    logging.getLogger("daq").addHandler(handler)
+    return handler
+
+
+def _detach_workflow_log(handler: logging.Handler) -> None:
+    logging.getLogger("daq").removeHandler(handler)
+    handler.close()
 
 
 class WorkflowContext:
@@ -98,8 +136,18 @@ class WorkflowOrchestrator:
     def __init__(self, data_path: str = "/data/daq/experiments", notifier: Any = None):
         self.data_path = data_path
         self._workflows: dict[int, WorkflowContext] = {}  # workflow_run_id -> context
+        self._broadcasters: dict[int, Any] = {}  # experiment_id -> shared broadcaster
         self._arbiter = get_arbiter()
         self._notifier = notifier
+
+    def broadcaster_for(self, experiment_id: int):
+        """Return the experiment-wide broadcaster shared by all its workflows."""
+        if experiment_id not in self._broadcasters:
+            # Lazy import to avoid triggering core/__init__.py which requires sqlmodel
+            from ..core.websocket import DataBroadcaster
+
+            self._broadcasters[experiment_id] = DataBroadcaster()
+        return self._broadcasters[experiment_id]
 
     def start_workflow(
         self,
@@ -147,6 +195,8 @@ class WorkflowOrchestrator:
             notifier=notifier if notifier is not None else self._notifier,
             trip_policy=trip_policy,
         )
+        # One broadcaster per experiment: live WebSocket clients survive runs.
+        ctx.broadcaster = self.broadcaster_for(experiment_id)
         if persist:
             db_log.workflow_run_started(
                 workflow_run_id,
@@ -360,6 +410,8 @@ class WorkflowOrchestrator:
 
     async def _run_workflow(self, ctx: WorkflowContext) -> None:
         """Execute workflow tasks in sequence."""
+        token = _current_workflow_run.set(ctx.workflow_run_id)
+        log_handler = _attach_workflow_log(ctx)
         try:
             task_registry = get_task_registry()
 
@@ -508,6 +560,8 @@ class WorkflowOrchestrator:
             self._arbiter.release_all(ctx.workflow_run_id)
             # Remove from active workflows
             self._workflows.pop(ctx.workflow_run_id, None)
+            _current_workflow_run.reset(token)
+            _detach_workflow_log(log_handler)
 
     async def _apply_end_policy(self, ctx: WorkflowContext) -> None:
         """Ramp HV to the configured safe state after a stop, trip or failure."""

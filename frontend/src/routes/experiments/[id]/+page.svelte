@@ -40,6 +40,16 @@
 	let wsRetryDelay = 3000;
 	let destroyed = false;
 	let pollTimer: ReturnType<typeof setInterval> | undefined;
+	let pollInFlight = false;
+	let pollError: string | null = $state(null);
+
+	// Run details (files + log)
+	let runDetailId: number | null = $state(null);
+	let runDetailTab: 'files' | 'log' = $state('files');
+	let runFiles: { name: string; size: number }[] = $state([]);
+	let runLog = $state('');
+	let runDetailError: string | null = $state(null);
+	let runDetailTimer: ReturnType<typeof setInterval> | undefined;
 
 	const selectedRun = $derived(runs.find((r) => r.id === selectedRunId) ?? runs.find((r) => r.live) ?? runs[0] ?? null);
 
@@ -77,30 +87,103 @@
 	}
 
 	async function fetchRuns() {
-		try {
-			const { data } = await api.get(`/experiments/${experimentId}/workflow-runs`);
-			runs = data;
-			if (selectedRunId === null && selectedRun) selectedRunId = selectedRun.id;
-		} catch {}
+		const { data } = await api.get(`/experiments/${experimentId}/workflow-runs`);
+		runs = data;
+		if (selectedRunId === null && selectedRun) selectedRunId = selectedRun.id;
 	}
 
 	async function fetchDetectorStatuses() {
-		await Promise.all(
-			detectorNames.map(async (name) => {
-				const det = allDetectors.find((d: any) => d.name === name);
-				if (!det) return;
-				try {
-					const { data } = await api.get(`/detectors/${det.id}/status`);
-					detectorStatus = { ...detectorStatus, [name]: data };
-				} catch {}
-			})
-		);
+		const ids = detectorNames
+			.map((name) => allDetectors.find((d: any) => d.name === name)?.id)
+			.filter((id: any): id is number => typeof id === 'number');
+		if (!ids.length) return;
+		const { data } = await api.post('/detectors/status', { detector_ids: ids });
+		const next: Record<string, any> = { ...detectorStatus };
+		for (const name of detectorNames) {
+			const det = allDetectors.find((d: any) => d.name === name);
+			const status = det ? data.detectors?.[String(det.id)] : undefined;
+			if (status) next[name] = status;
+		}
+		detectorStatus = next;
 	}
 
 	async function pollDashboard() {
-		await fetchRuns();
-		await fetchDetectorStatuses();
+		if (pollInFlight || document.hidden) return;
+		pollInFlight = true;
+		try {
+			await fetchRuns();
+			await fetchDetectorStatuses();
+			pollError = null;
+		} catch (err) {
+			pollError = formatApiError(err, 'Dashboard refresh failed');
+		} finally {
+			pollInFlight = false;
+		}
 		if (!ws && runs.some((r: any) => r.live)) connectWs();
+	}
+
+	const TERMINAL_RUN_STATUSES = ['completed', 'stopped', 'failed', 'tripped', 'needs_operator'];
+
+	async function openRunDetails(run: any) {
+		runDetailId = run.id;
+		runFiles = [];
+		runLog = '';
+		runDetailError = null;
+		await refreshRunDetails();
+		if (runDetailTimer) clearInterval(runDetailTimer);
+		runDetailTimer = undefined;
+		if (!TERMINAL_RUN_STATUSES.includes(run.effective_status)) {
+			runDetailTimer = setInterval(refreshRunDetails, 3000);
+		}
+	}
+
+	async function refreshRunDetails() {
+		if (runDetailId === null) return;
+		try {
+			if (runDetailTab === 'files') {
+				const { data } = await api.get(`/experiments/${experimentId}/workflow-runs/${runDetailId}/files`);
+				runFiles = data;
+			} else {
+				const { data } = await api.get(`/experiments/${experimentId}/workflow-runs/${runDetailId}/log`, { responseType: 'text' });
+				runLog = data || '';
+			}
+			runDetailError = null;
+		} catch (err) {
+			runDetailError = formatApiError(err, 'Failed to load run details');
+		}
+	}
+
+	function closeRunDetails() {
+		runDetailId = null;
+		if (runDetailTimer) {
+			clearInterval(runDetailTimer);
+			runDetailTimer = undefined;
+		}
+	}
+
+	function selectRunDetailTab(next: 'files' | 'log') {
+		runDetailTab = next;
+		refreshRunDetails();
+	}
+
+	function formatSize(bytes: number): string {
+		if (bytes >= 1 << 30) return `${(bytes / (1 << 30)).toFixed(1)} GB`;
+		if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`;
+		if (bytes >= 1 << 10) return `${(bytes / (1 << 10)).toFixed(1)} KB`;
+		return `${bytes} B`;
+	}
+
+	function downloadRunFile(name: string) {
+		const token = localStorage.getItem('access_token');
+		const encoded = name.split('/').map(encodeURIComponent).join('/');
+		const a = document.createElement('a');
+		a.href = `${apiBase()}/experiments/${experimentId}/workflow-runs/${runDetailId}/files/${encoded}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+		a.download = name.split('/').pop() ?? name;
+		a.target = '_blank';
+		a.rel = 'noopener';
+		document.body.appendChild(a);
+		a.click();
+		a.remove();
 	}
 
 	function scheduleWsReconnect() {
@@ -631,6 +714,7 @@ exp = Experiment(name="${name}", description="")
 		destroyed = true;
 		if (pollTimer) clearInterval(pollTimer);
 		if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
+		if (runDetailTimer) clearInterval(runDetailTimer);
 		stopJobPolling();
 		ws?.close();
 	});
@@ -715,7 +799,8 @@ exp = Experiment(name="${name}", description="")
 							{:else}
 								<span class="text-sm opacity-60">No runs yet — start one from the Workflows tab.</span>
 							{/if}
-							<div class="ml-auto flex gap-2">
+							<div class="ml-auto flex items-center gap-2">
+								{#if pollError}<span class="text-xs text-error">{pollError}</span>{/if}
 								<button class="btn btn-sm" onclick={() => runAction('pause')} disabled={!selectedRun?.live}><Pause size={14} /> Pause</button>
 								<button class="btn btn-sm" onclick={() => runAction('resume')} disabled={!selectedRun?.live}><Play size={14} /> Resume</button>
 								<button class="btn btn-sm btn-error" onclick={() => runAction('stop')} disabled={!selectedRun?.live}><Square size={14} /> Emergency stop</button>
@@ -944,7 +1029,7 @@ exp = Experiment(name="${name}", description="")
 					<h2 class="mb-2 text-lg font-semibold">Runs</h2>
 					<div class="overflow-x-auto rounded-box border border-base-300 bg-base-100">
 						<table class="table-zebra table w-full">
-							<thead><tr><th>Run</th><th>Workflow</th><th>Status</th><th>Started</th></tr></thead>
+							<thead><tr><th>Run</th><th>Workflow</th><th>Status</th><th>Started</th><th>Data path</th><th></th></tr></thead>
 							<tbody>
 								{#each runs as run (run.id)}
 									<tr class="cursor-pointer" class:bg-base-200={selectedRunId === run.id} onclick={() => (selectedRunId = run.id)}>
@@ -952,13 +1037,50 @@ exp = Experiment(name="${name}", description="")
 										<td>{workflows.find((w: any) => w.id === run.workflow_id)?.name ?? run.workflow_id ?? '—'}</td>
 										<td><span class="badge {badge(run.effective_status)}">{run.effective_status}</span></td>
 										<td>{run.started_at ?? '—'}</td>
+										<td class="max-w-64 truncate font-mono text-xs" title={run.data_path ?? ''}>{run.data_path ?? '—'}</td>
+										<td><button class="btn btn-xs btn-ghost" onclick={(e) => { e.stopPropagation(); openRunDetails(run); }}>Files</button></td>
 									</tr>
 								{:else}
-									<tr><td colspan="4" class="opacity-60">No runs yet.</td></tr>
+									<tr><td colspan="6" class="opacity-60">No runs yet.</td></tr>
 								{/each}
 							</tbody>
 						</table>
 					</div>
+					{#if runDetailId !== null}
+						<div class="card mt-3 bg-base-200">
+							<div class="card-body gap-2">
+								<div class="flex items-center gap-2">
+									<h3 class="font-semibold">Run #{runDetailId}</h3>
+									<div role="tablist" class="tabs tabs-boxed tabs-sm">
+										<button role="tab" class="tab" class:tab-active={runDetailTab === 'files'} onclick={() => selectRunDetailTab('files')}>Files</button>
+										<button role="tab" class="tab" class:tab-active={runDetailTab === 'log'} onclick={() => selectRunDetailTab('log')}>Log</button>
+									</div>
+									<button class="btn btn-ghost btn-xs ml-auto" onclick={closeRunDetails}>✕</button>
+								</div>
+								{#if runDetailError}<div class="alert alert-error">{runDetailError}</div>{/if}
+								{#if runDetailTab === 'files'}
+									{#if runFiles.length}
+										<table class="table-zebra table table-xs">
+											<thead><tr><th>File</th><th>Size</th><th></th></tr></thead>
+											<tbody>
+												{#each runFiles as file (file.name)}
+													<tr>
+														<td class="break-all font-mono text-xs">{file.name}</td>
+														<td class="whitespace-nowrap">{formatSize(file.size)}</td>
+														<td><button class="btn btn-xs" onclick={() => downloadRunFile(file.name)}>Download</button></td>
+													</tr>
+												{/each}
+											</tbody>
+										</table>
+									{:else}
+										<p class="text-sm opacity-60">No files yet.</p>
+									{/if}
+								{:else}
+									<pre class="max-h-80 overflow-auto whitespace-pre-wrap rounded-box bg-base-300 p-2 font-mono text-xs">{runLog || 'No log yet.'}</pre>
+								{/if}
+							</div>
+						</div>
+					{/if}
 				</div>
 			</div>
 

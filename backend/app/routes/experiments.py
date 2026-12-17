@@ -11,10 +11,11 @@ from typing import Any, Optional
 import httpx
 import jwt
 import websockets
-from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, WebSocket
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
+from urllib.parse import quote
 
 from ..core.config import config
 from ..core.db import SessionDep, engine
@@ -42,7 +43,7 @@ from ..models.experiment import (
     WorkflowCreate,
     WorkflowUpdate,
 )
-from .users import CurrentUser
+from .users import CurrentUser, get_current_user_from_query
 
 _LOG = logging.getLogger("experiments")
 router = APIRouter(prefix="/experiments", tags=["Experiments"])
@@ -622,23 +623,38 @@ async def resume_workflow_run(experiment_id: int, wfr_id: int, session: SessionD
     return await _workflow_run_action(experiment_id, wfr_id, "resume", session, current_user, "running")
 
 
+TERMINAL_RUN_STATUSES = {"completed", "stopped", "failed", "tripped", "needs_operator"}
+
+
 async def _run_with_live(session, run: WorkflowRun) -> dict:
     payload = _dump(run)
     live = None
-    try:
-        live = await _daq_request("GET", f"/workflow-runs/{run.id}/status")
-    except HTTPException:
-        live = None
+    # Only active runs can have live DAQ state; finished runs use the DB row.
+    if run.status not in TERMINAL_RUN_STATUSES:
+        try:
+            live = await _daq_request("GET", f"/workflow-runs/{run.id}/status", timeout=2.0)
+        except Exception:
+            live = None
     payload["live"] = live
     payload["effective_status"] = (live or {}).get("experiment_state") or run.status
     return payload
 
 
 @router.get("/{experiment_id}/workflow-runs")
-async def list_workflow_runs(experiment_id: int, session: SessionDep, current_user: CurrentUser):
+async def list_workflow_runs(
+    experiment_id: int,
+    session: SessionDep,
+    current_user: CurrentUser,
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+):
     _require_experiment(session, experiment_id, current_user)
     runs = session.exec(
-        select(WorkflowRun).where(WorkflowRun.experiment_id == experiment_id).order_by(WorkflowRun.created_at.desc())  # type: ignore[attr-defined]
+        select(WorkflowRun)
+        .where(WorkflowRun.experiment_id == experiment_id)
+        .order_by(WorkflowRun.created_at.desc(), WorkflowRun.id.desc())  # type: ignore[attr-defined]
+        .offset(offset)
+        .limit(limit)
     ).all()
     return [await _run_with_live(session, run) for run in runs]
 
@@ -648,6 +664,48 @@ async def get_workflow_run(experiment_id: int, wfr_id: int, session: SessionDep,
     _require_experiment(session, experiment_id, current_user)
     run = _get_run(session, experiment_id, wfr_id)
     return await _run_with_live(session, run)
+
+
+@router.get("/{experiment_id}/workflow-runs/{wfr_id}/files")
+async def list_workflow_run_files(experiment_id: int, wfr_id: int, session: SessionDep, current_user: CurrentUser):
+    """Files produced by a workflow run (ROOT chunks, manifest, log, artifacts)."""
+    _require_experiment(session, experiment_id, current_user)
+    _get_run(session, experiment_id, wfr_id)
+    return await _daq_request("GET", f"/workflow-runs/{wfr_id}/files")
+
+
+@router.get("/{experiment_id}/workflow-runs/{wfr_id}/log")
+async def get_workflow_run_log(experiment_id: int, wfr_id: int, session: SessionDep, current_user: CurrentUser):
+    _require_experiment(session, experiment_id, current_user)
+    _get_run(session, experiment_id, wfr_id)
+    url = f"{config.DAQ_URL}/daq/experiments/workflow-runs/{wfr_id}/log"
+    try:
+        async with httpx.AsyncClient(timeout=10, verify=False, headers=config.DAQ_HEADERS) as client:
+            resp = await client.get(url)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"DAQ unreachable: {exc}")
+    if resp.status_code == 404:
+        return Response(content="", media_type="text/plain")
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=resp.status_code, detail=resp.text)
+    return Response(content=resp.text, media_type="text/plain")
+
+
+@router.get("/{experiment_id}/workflow-runs/{wfr_id}/files/{name:path}")
+async def download_workflow_run_file(
+    experiment_id: int,
+    wfr_id: int,
+    name: str,
+    session: SessionDep,
+    current_user: User = Depends(get_current_user_from_query),
+):
+    _require_experiment(session, experiment_id, current_user)
+    _get_run(session, experiment_id, wfr_id)
+    from .daq import _stream_from_daq
+
+    url = f"{config.DAQ_URL}/daq/experiments/workflow-runs/{wfr_id}/files/{quote(name)}"
+    basename = name.rsplit("/", 1)[-1]
+    return await _stream_from_daq(url, "application/octet-stream", filename=basename)
 
 
 # ── schedules ─────────────────────────────────────────────────────

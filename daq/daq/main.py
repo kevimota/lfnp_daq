@@ -77,8 +77,10 @@ async def experiment_websocket_endpoint(websocket: WebSocket, experiment_id: int
     if not contexts:
         await websocket.close(code=4404)
         return
-    for ctx in contexts:
-        ctx.broadcaster.add_client(websocket)
+    # Experiment-wide broadcaster: the socket keeps receiving events when one
+    # workflow ends and another starts.
+    broadcaster = orch.broadcaster_for(experiment_id)
+    broadcaster.add_client(websocket)
     try:
         await websocket.send_json(
             {
@@ -100,8 +102,7 @@ async def experiment_websocket_endpoint(websocket: WebSocket, experiment_id: int
     except WebSocketDisconnect:
         pass
     finally:
-        for ctx in contexts:
-            ctx.broadcaster.remove_client(websocket)
+        broadcaster.remove_client(websocket)
 
 
 @app.get("/health")
