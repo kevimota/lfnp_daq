@@ -11,17 +11,13 @@
 		taskTypes?: TaskTypeInfo[];
 		detectorNames?: string[];
 		detectorChannels?: any[];
-		supplies?: any[];
-		digitizers?: any[];
 	}
 
 	let {
 		tasks = $bindable([]),
 		taskTypes = [],
 		detectorNames = [],
-		detectorChannels = [],
-		supplies = [],
-		digitizers = []
+		detectorChannels = []
 	}: Props = $props();
 
 	// Draft task being edited; null = modal closed. index -1 = new task.
@@ -35,7 +31,6 @@
 	let rangeStop = $state(500);
 	let rangeStep = $state(100);
 	let channelRanges = $state<Record<string, { start: number; stop: number; step: number }>>({});
-	let scanGenRows = $state<any[]>([]);
 
 	function rangePoints(start: number, stop: number, step: number): number[] {
 		if (!Number.isFinite(start) || !Number.isFinite(stop) || !(step > 0)) return [];
@@ -68,17 +63,6 @@
 				step: pts.length > 1 ? Math.abs(pts[1] - pts[0]) || 100 : 100
 			};
 		}
-		const firstPoint = Array.isArray(params.voltage_points) ? params.voltage_points[0] : undefined;
-		scanGenRows =
-			Array.isArray(firstPoint) && firstPoint.length
-				? firstPoint.map((ch: any) => ({
-						slot: ch.slot ?? 0,
-						channel: ch.channel ?? 0,
-						start: ch.voltage ?? 0,
-						stop: ch.voltage ?? 0,
-						step: 100
-					}))
-				: [{ slot: 0, channel: 0, start: 0, stop: 500, step: 100 }];
 	}
 
 	function channelKey(dc: any): string {
@@ -109,55 +93,6 @@
 		if (entry && r) entry.points = rangePoints(r.start, r.stop, r.step);
 	}
 
-	function scanPoints(): any[] {
-		if (!Array.isArray(draft.params.voltage_points)) draft.params.voltage_points = [];
-		return draft.params.voltage_points;
-	}
-
-	function addScanPoint() {
-		const points = scanPoints();
-		const last = points[points.length - 1];
-		points.push(last ? last.map((ch: any) => ({ ...ch })) : [{ slot: 0, channel: 0, voltage: 100 }]);
-		draft.params.voltage_points = [...points];
-	}
-
-	function removeScanPoint(index: number) {
-		draft.params.voltage_points = scanPoints().filter((_: any, i: number) => i !== index);
-	}
-
-	function addScanChannel(pointIndex: number) {
-		const points = scanPoints();
-		points[pointIndex] = [...points[pointIndex], { slot: 0, channel: 0, voltage: 100 }];
-		draft.params.voltage_points = [...points];
-	}
-
-	function removeScanChannel(pointIndex: number, chIndex: number) {
-		const points = scanPoints();
-		points[pointIndex] = points[pointIndex].filter((_: any, i: number) => i !== chIndex);
-		draft.params.voltage_points = [...points];
-	}
-
-	function generateScanPoints() {
-		const columns = scanGenRows.map((row) => ({
-			slot: row.slot,
-			channel: row.channel,
-			points: rangePoints(row.start, row.stop, row.step)
-		}));
-		if (!columns.length || columns.some((c) => c.points.length === 0)) {
-			editorError = 'Range generator needs at least one channel with a valid step.';
-			return;
-		}
-		const count = columns[0].points.length;
-		if (columns.some((c) => c.points.length !== count)) {
-			editorError = 'All generator ranges must produce the same number of points.';
-			return;
-		}
-		editorError = null;
-		draft.params.voltage_points = Array.from({ length: count }, (_, i) =>
-			columns.map((c) => ({ slot: c.slot, channel: c.channel, voltage: c.points[i] }))
-		);
-	}
-
 	function schemaFor(type: string): any {
 		return taskTypes.find((info) => info.type === type)?.schema ?? { properties: {} };
 	}
@@ -171,45 +106,6 @@
 		const all = entries(value);
 		const isPoints = ([key]: [string, any]) => key === 'voltage_points' || key === 'channel_points';
 		return [...all.filter((e) => !isPoints(e)), ...all.filter(isPoints)];
-	}
-
-	const DIGITIZER_ONLY = new Set([
-		'digitizer_id',
-		'trigger_mode',
-		'trigger_frequency_hz',
-		'sampling_frequency_hz',
-		'number_of_triggers',
-		'record_length',
-		'post_trigger_size',
-		'dc_offset',
-		'channels'
-	]);
-	const FAST_TRIGGER_ONLY = new Set([
-		'fast_trigger_digitizing',
-		'fast_trigger_threshold',
-		'fast_trigger_dc_offset',
-		'fast_trigger_edge'
-	]);
-
-	function digitizerModelLabel(boardModel: number): string {
-		if (boardModel === 18) return 'DT5742';
-		if (boardModel === 27) return 'DT5743';
-		return `DT${boardModel}`;
-	}
-
-	function selectedDigitizerSupportsFastTrigger(): boolean {
-		// DT5742 is board_model 18 (X742 driver).
-		return digitizers.find((d: any) => d.id === draft?.params?.digitizer_id)?.board_model === 18;
-	}
-
-	function fieldVisible(key: string): boolean {
-		if (!draft || draft.type !== 'scan') return true;
-		const scanType = draft.params.scan_type ?? 'hv_scan';
-		if (FAST_TRIGGER_ONLY.has(key)) {
-			return scanType === 'digitizer_scan' && selectedDigitizerSupportsFastTrigger();
-		}
-		if (DIGITIZER_ONLY.has(key)) return scanType === 'digitizer_scan';
-		return true;
 	}
 
 	function unwrap(prop: any): any {
@@ -278,6 +174,15 @@
 
 	function summary(task: any): string {
 		const params = task?.params ?? {};
+		if (task?.type === 'scan' || task?.type === 'unified_scan') {
+			const common = Array.isArray(params.voltage_points) ? params.voltage_points.length : 0;
+			if (common) return `${common} voltage point${common === 1 ? '' : 's'}`;
+			const perChannel: any[] = Array.isArray(params.channel_points) ? params.channel_points : [];
+			if (perChannel.length) {
+				const count = perChannel[0]?.points?.length ?? 0;
+				return `${perChannel.length} channel${perChannel.length === 1 ? '' : 's'} × ${count} point${count === 1 ? '' : 's'}`;
+			}
+		}
 		const keys = [
 			'detector_names',
 			'detectors',
@@ -302,6 +207,7 @@
 	function openEditor(index: number) {
 		editingIndex = index;
 		draft = JSON.parse(JSON.stringify(tasks[index]));
+		if (draft.type === 'unified_scan') draft.type = 'scan';
 		editorError = null;
 		seedEditorState();
 	}
@@ -362,20 +268,12 @@
 	}
 
 	function saveDraft() {
-		if (draft.type === 'scan') {
-			const scanType = draft.params.scan_type ?? 'hv_scan';
-			if (scanType !== 'digitizer_scan') {
-				for (const key of [...DIGITIZER_ONLY, ...FAST_TRIGGER_ONLY]) delete draft.params[key];
-			} else if (!selectedDigitizerSupportsFastTrigger()) {
-				for (const key of FAST_TRIGGER_ONLY) delete draft.params[key];
-			}
-		}
 		const missing = missingRequired();
 		if (missing.length) {
 			editorError = `Missing required: ${missing.join(', ')}`;
 			return;
 		}
-		if (draft.type === 'unified_scan') {
+		if (draft.type === 'scan') {
 			const common = draft.params.voltage_points ?? [];
 			const perChannel = draft.params.channel_points ?? [];
 			if (common.length && perChannel.length) {
@@ -503,8 +401,7 @@
 						{@const field = unwrap(prop)}
 						{@const options = optionsFor(field)}
 						{@const required = (schemaFor(draft.type).required ?? []).includes(key)}
-						{#if fieldVisible(key)}
-						<div class="form-control flex flex-col {(key === 'voltage_points' || key === 'channel_points') && (draft.type === 'scan' || draft.type === 'unified_scan') ? 'md:col-span-2' : ''}">
+						<div class="form-control flex flex-col {(key === 'voltage_points' || key === 'channel_points') && draft.type === 'scan' ? 'md:col-span-2' : ''}">
 							<span class="label-text">
 								{field.title ?? key}{#if required}<span class="text-error"> *</span>{/if}
 							</span>
@@ -527,7 +424,7 @@
 								<span class="text-sm opacity-60">
 									{key === 'detectors' ? 'Leave empty to use all detectors.' : 'From the active definition.'}
 								</span>
-							{:else if draft.type === 'unified_scan' && key === 'voltage_points'}
+							{:else if draft.type === 'scan' && key === 'voltage_points'}
 								<div class="flex flex-col gap-2">
 									<input
 										class="input input-bordered w-full"
@@ -543,7 +440,7 @@
 									</div>
 									<span class="text-sm opacity-60">Applied to every HV channel. Use per-channel points below for different voltages per detector channel.</span>
 								</div>
-							{:else if draft.type === 'unified_scan' && key === 'channel_points'}
+							{:else if draft.type === 'scan' && key === 'channel_points'}
 								<div class="flex flex-col gap-2 md:col-span-2">
 									{#each detectorChannels as dc (channelKey(dc))}
 										{@const entry = channelEntry(dc)}
@@ -579,76 +476,6 @@
 									{/each}
 									<span class="text-sm opacity-60">Point i sets each enabled channel to its i-th voltage. All lists must have the same length; unlisted channels are left untouched.</span>
 								</div>
-							{:else if draft.type === 'scan' && key === 'voltage_points'}
-								<div class="flex flex-col gap-2 md:col-span-2">
-									{#each draft.params.voltage_points ?? [] as point, pi (pi)}
-										<div class="rounded-box border border-base-300 p-2">
-											<div class="flex items-center justify-between">
-												<span class="text-sm font-bold">Point {pi + 1}</span>
-												<button type="button" class="btn btn-ghost btn-xs text-error" onclick={() => removeScanPoint(pi)}>Remove</button>
-											</div>
-											<div class="grid grid-cols-3 gap-1 text-xs font-bold"><span>Slot</span><span>Channel</span><span>Voltage (V)</span></div>
-											{#each point as ch, ci (ci)}
-												<div class="grid grid-cols-3 gap-1 items-center">
-													<input type="number" class="input input-bordered input-sm" bind:value={ch.slot} />
-													<input type="number" class="input input-bordered input-sm" bind:value={ch.channel} />
-													<div class="flex items-center gap-1">
-														<input type="number" step="any" class="input input-bordered input-sm flex-1" bind:value={ch.voltage} />
-														<button type="button" class="btn btn-ghost btn-xs text-error" onclick={() => removeScanChannel(pi, ci)}>×</button>
-													</div>
-												</div>
-											{/each}
-											<button type="button" class="btn btn-ghost btn-xs" onclick={() => addScanChannel(pi)}>+ Add channel</button>
-										</div>
-									{/each}
-									<button type="button" class="btn btn-outline btn-sm self-start" onclick={addScanPoint}>+ Add point</button>
-									<div class="divider my-1">Generate from range</div>
-									<div class="grid grid-cols-5 gap-1 text-xs font-bold"><span>Slot</span><span>Channel</span><span>Start</span><span>Stop</span><span>Step</span></div>
-									{#each scanGenRows as row, i (i)}
-										<div class="grid grid-cols-5 gap-1 items-center">
-											<input type="number" class="input input-bordered input-sm" bind:value={row.slot} />
-											<input type="number" class="input input-bordered input-sm" bind:value={row.channel} />
-											<input type="number" step="any" class="input input-bordered input-sm" bind:value={row.start} />
-											<input type="number" step="any" class="input input-bordered input-sm" bind:value={row.stop} />
-											<div class="flex items-center gap-1">
-												<input type="number" step="any" class="input input-bordered input-sm flex-1" bind:value={row.step} />
-												<button type="button" class="btn btn-ghost btn-xs text-error" onclick={() => (scanGenRows = scanGenRows.filter((_: any, j: number) => j !== i))}>×</button>
-											</div>
-										</div>
-									{/each}
-									<div class="flex gap-1">
-										<button type="button" class="btn btn-ghost btn-sm" onclick={() => (scanGenRows = [...scanGenRows, { slot: 0, channel: 0, start: 0, stop: 500, step: 100 }])}>+ Add channel</button>
-										<button type="button" class="btn btn-outline btn-sm" onclick={generateScanPoints}>Generate points</button>
-									</div>
-								</div>
-							{:else if draft.type === 'scan' && key === 'power_supply_id' && supplies.length}
-								<select
-									class="select select-bordered w-full"
-									value={draft.params[key] ?? ''}
-									onchange={(e) => {
-										const v = e.currentTarget.value;
-										setParam(key, v === '' ? null : Number(v));
-									}}
-								>
-									<option value="">None</option>
-									{#each supplies as ps (ps.id)}
-										<option value={ps.id}>{ps.name ?? `Power supply ${ps.id}`}</option>
-									{/each}
-								</select>
-							{:else if draft.type === 'scan' && key === 'digitizer_id' && digitizers.length}
-								<select
-									class="select select-bordered w-full"
-									value={draft.params[key] ?? ''}
-									onchange={(e) => {
-										const v = e.currentTarget.value;
-										setParam(key, v === '' ? null : Number(v));
-									}}
-								>
-									<option value="">None</option>
-									{#each digitizers as dig (dig.id)}
-										<option value={dig.id}>{dig.name ?? `Digitizer`} ({digitizerModelLabel(dig.board_model)}) id{dig.id}</option>
-									{/each}
-								</select>
 							{:else if isDetectorSingle(key)}
 								<select
 									class="select select-bordered w-full"
@@ -706,7 +533,6 @@
 								<span class="text-sm opacity-60">{field.description}</span>
 							{/if}
 						</div>
-						{/if}
 					{/each}
 				</div>
 				{#if editorError}

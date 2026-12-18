@@ -33,8 +33,6 @@
 	let members: any[] = $state([]);
 	let allDetectors: any[] = $state([]);
 	let allSensors: any[] = $state([]);
-	let supplies: any[] = $state([]);
-	let digitizers: any[] = $state([]);
 	let detectorNames: string[] = $state([]);
 	let detectorStatus: Record<string, any> = $state({});
 
@@ -137,6 +135,28 @@
 		if (progress.duration_s) return Math.min(100, (100 * (progress.elapsed_s ?? 0)) / progress.duration_s);
 		if (progress.max_events) return Math.min(100, (100 * (progress.events ?? 0)) / progress.max_events);
 		if (progress.points_total) return Math.min(100, (100 * ((progress.point_index ?? 0) + 1)) / progress.points_total);
+		return null;
+	}
+
+	function voltageLabel(progress: any): string | null {
+		const v = progress?.voltages;
+		if (v === null || v === undefined) return null;
+		if (typeof v === 'number') return `${v} V`;
+		if (Array.isArray(v)) {
+			if (!v.length) return null;
+			if (v.length === 1 && typeof v[0] === 'object') return `${v[0].voltage} V`;
+			return v
+				.map((c: any) =>
+					typeof c === 'number' ? `${c} V` : `s${c.slot}c${c.channel}=${c.voltage}V`
+				)
+				.join(', ');
+		}
+		if (typeof v === 'object') {
+			const entries = Object.entries(v);
+			if (!entries.length) return null;
+			if (entries.length === 1) return `${entries[0][1]} V`;
+			return entries.map(([key, value]) => `${key}=${value}V`).join(', ');
+		}
 		return null;
 	}
 
@@ -456,12 +476,6 @@ exp = Experiment(name="${name}", description="")
 	async function loadTaskTypes() {
 		try {
 			taskTypes = (await api.get('/experiments/task-types')).data;
-		} catch {}
-		try {
-			supplies = (await api.get('/hardware/caen-ps')).data;
-		} catch {}
-		try {
-			digitizers = (await api.get('/hardware/caen-digitizers')).data;
 		} catch {}
 	}
 
@@ -887,7 +901,14 @@ exp = Experiment(name="${name}", description="")
 											<span class="badge badge-ghost">remaining {fmtDuration(progress.remaining_s)}</span>
 										{/if}
 										{#if progress.kind === 'scan'}
+											{#if progress.scan_type}<span class="badge badge-outline">{progress.scan_type}</span>{/if}
 											<span class="badge badge-ghost">point {(progress.point_index ?? 0) + 1}/{progress.points_total || '?'}</span>
+											{#if voltageLabel(progress)}<span class="badge badge-ghost">{voltageLabel(progress)}</span>{/if}
+											{#if progress.triggers_target}
+												<span class="badge badge-ghost">triggers {progress.triggers ?? 0}/{progress.triggers_target}</span>
+											{:else if progress.samples_target}
+												<span class="badge badge-ghost">samples {progress.samples ?? 0}/{progress.samples_target}</span>
+											{/if}
 										{:else}
 											<span class="badge badge-ghost">{progress.events} events</span>
 											<span class="badge badge-ghost">{progress.hv_samples} HV samples</span>
@@ -1054,7 +1075,7 @@ exp = Experiment(name="${name}", description="")
 								<label class="text-xs opacity-60">Tasks JSON</label>
 								<textarea class="textarea textarea-bordered h-40 w-full font-mono text-xs" bind:value={workflowJson.tasks}></textarea>
 							{:else}
-								<WorkflowBuilder bind:tasks={workflowTasks} {taskTypes} {detectorNames} {detectorChannels} {supplies} {digitizers} />
+								<WorkflowBuilder bind:tasks={workflowTasks} {taskTypes} {detectorNames} {detectorChannels} />
 							{/if}
 
 							<span class="text-sm font-semibold">HV policy at workflow end</span>
