@@ -6,10 +6,11 @@ with hierarchical ROOT output.
 
 import asyncio
 import logging
+import math
 from pathlib import Path
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from ..tasks import Task, TaskContext
 from ..scanner import ExperimentScanner, HVTripError
@@ -18,9 +19,24 @@ from ...hardware.power import ps_sessions
 logger = logging.getLogger(__name__)
 
 
+class ChannelScanPoints(BaseModel):
+    """Voltage points for one detector HV channel (by detector name + label)."""
+
+    detector: str = Field(description="Detector name from the active definition")
+    channel: str = Field(description="Detector channel label (HV channels only)")
+    points: list[float] = Field(description="One voltage per scan point, in order")
+
+
 class UnifiedScanParams(BaseModel):
     """Parameters for unified scan task."""
-    voltage_points: list[float] = Field(description="Voltage setpoints for each scan point")
+    voltage_points: list[float] = Field(
+        default_factory=list,
+        description="Common voltage setpoints for every HV channel. Leave empty when channel_points is used",
+    )
+    channel_points: list[ChannelScanPoints] = Field(
+        default_factory=list,
+        description="Per-detector-channel voltage points. Every list must have the same length; unlisted channels are left untouched",
+    )
     trigger_mode: str = Field(default="external", description="Trigger mode: 'external' or 'software'")
     triggers_per_point: int = Field(default=1000, description="Number of triggers per voltage point")
     hv_monitoring_rate_hz: float = Field(default=1.0, description="HV monitoring rate in Hz")
@@ -29,6 +45,40 @@ class UnifiedScanParams(BaseModel):
     env_correction_mode: str = Field(
         default="active", pattern="^(off|dry_run|active)$"
     )
+
+    @model_validator(mode="after")
+    def _check_points(self):
+        if self.voltage_points and self.channel_points:
+            raise ValueError(
+                "Set either voltage_points (common) or channel_points (per channel), not both"
+            )
+        if not self.voltage_points and not self.channel_points:
+            raise ValueError(
+                "unified_scan needs voltage_points or channel_points"
+            )
+        for value in self.voltage_points:
+            if not math.isfinite(value):
+                raise ValueError("Voltage points must be finite")
+        lengths = set()
+        seen = set()
+        for entry in self.channel_points:
+            if not entry.points:
+                raise ValueError(
+                    f"No points for detector '{entry.detector}' channel '{entry.channel}'"
+                )
+            key = (entry.detector, entry.channel)
+            if key in seen:
+                raise ValueError(f"Duplicate channel_points for {entry.detector}:{entry.channel}")
+            seen.add(key)
+            lengths.add(len(entry.points))
+            for value in entry.points:
+                if not math.isfinite(value):
+                    raise ValueError("Voltage points must be finite")
+        if len(lengths) > 1:
+            raise ValueError(
+                f"Every channel_points list must have the same length, got {sorted(lengths)}"
+            )
+        return self
 
 
 class UnifiedScanTask(Task):
@@ -87,6 +137,12 @@ class UnifiedScanTask(Task):
             ):
                 correction_channels = await self._init_correction_channels(experiment)
 
+            channel_points = None
+            if params.channel_points:
+                channel_points = await self._resolve_channel_points(
+                    experiment, params.channel_points
+                )
+
             scanner = ExperimentScanner(
                 experiment=experiment,
                 ps_interfaces=ps_interfaces,
@@ -116,7 +172,7 @@ class UnifiedScanTask(Task):
             context.task_fsm.wait()
             context.task_fsm.acquire()
             with ps_sessions(ps_interfaces):
-                path = await scanner.run(params.voltage_points)
+                path = await scanner.run(params.voltage_points, channel_points)
             if scanner.stopped:
                 context.task_fsm.stop()
                 return {
@@ -147,6 +203,51 @@ class UnifiedScanTask(Task):
                 "success": False,
                 "error": str(e),
             }
+
+    async def _resolve_channel_points(
+        self, experiment, channel_points: list[ChannelScanPoints]
+    ) -> dict[tuple[int, int, int], list[float]]:
+        """Map detector:label entries to (ps_id, slot, channel) via the DB."""
+        from ...core.db import get_session, Detector, DetectorChannel
+        from sqlmodel import select
+
+        wanted = {(e.detector, e.channel): list(e.points) for e in channel_points}
+        resolved: dict[tuple[int, int, int], list[float]] = {}
+        found: set[tuple[str, str]] = set()
+        with get_session() as session:
+            for detector_ref in getattr(experiment, "detectors", []) or []:
+                name = getattr(detector_ref, "name", None)
+                if not any(det == name for det, _ in wanted):
+                    continue
+                detector = session.exec(
+                    select(Detector).where(Detector.name == name)
+                ).first()
+                if not detector:
+                    raise ValueError(f"Detector '{name}' not found in database")
+                channels = session.exec(
+                    select(DetectorChannel).where(
+                        DetectorChannel.detector_id == detector.id
+                    )
+                ).all()
+                for channel in channels:
+                    if getattr(channel, "kind", "hv") != "hv":
+                        continue
+                    key = (name, channel.label)
+                    if key in wanted:
+                        resolved[
+                            (
+                                channel.power_supply_id,
+                                channel.slot,
+                                channel.channel,
+                            )
+                        ] = wanted[key]
+                        found.add(key)
+        missing = [f"{det}:{label}" for det, label in wanted if (det, label) not in found]
+        if missing:
+            raise ValueError(
+                "channel_points reference unknown HV channel(s): " + ", ".join(missing)
+            )
+        return resolved
 
     async def _init_ps_interfaces(self, experiment) -> tuple[dict, list[tuple[int, int, int]]]:
         """Initialize power supplies and HV channels referenced by experiment detectors."""

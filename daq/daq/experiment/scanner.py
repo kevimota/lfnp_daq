@@ -310,14 +310,18 @@ class ScanWriter:
     def manifest(self) -> dict:
         points = []
         for index, voltage in enumerate(self.point_voltages):
-            points.append({
+            point = {
                 "point_index": index,
-                "voltage": float(voltage),
                 "status": self.point_status.get(index, "pending"),
                 "events": len(self.point_events.get(index, [])),
                 "hv_samples": len(self.point_hv.get(index, [])),
                 "duration_seconds": self.point_durations.get(index),
-            })
+            }
+            if isinstance(voltage, dict):
+                point["voltages"] = {k: float(v) for k, v in voltage.items()}
+            else:
+                point["voltage"] = float(voltage)
+            points.append(point)
         return {
             "scan_id": self.scan_id,
             "file": self.file_path.name,
@@ -352,7 +356,22 @@ class ScanWriter:
             json.dumps(self.experiment.to_dict(), sort_keys=True).encode()
         ).hexdigest()
         point_indices = list(range(len(self.point_voltages)))
-        point_voltages = [float(v) for v in self.point_voltages]
+        # Per-channel points carry a voltage per HV channel; the scalar
+        # point_voltages column then holds the first channel's value and the
+        # full matrix lives in point_channel_voltages (point-major order).
+        channel_keys: list[str] = []
+        channel_values: list[float] = []
+        point_voltages: list[float] = []
+        for point in self.point_voltages:
+            if isinstance(point, dict):
+                if not channel_keys:
+                    channel_keys = list(point.keys())
+                point_voltages.append(float(point[channel_keys[0]]) if channel_keys else 0.0)
+                channel_values.extend(
+                    float(point.get(key, 0.0)) for key in channel_keys
+                )
+            else:
+                point_voltages.append(float(point))
         point_durations = [float(self.point_durations.get(i, 0.0)) for i in point_indices]
         detector_names = [d.name for d in getattr(self.experiment, "detectors", [])]
         detector_setpoints = [
@@ -364,6 +383,16 @@ class ScanWriter:
             "point_voltages": np.asarray(point_voltages, dtype=np.float32),
             "point_durations": np.asarray(point_durations, dtype=np.float32),
             "point_indices": np.asarray(point_indices, dtype=np.int32),
+            **(
+                {
+                    "point_channel_keys": channel_keys,
+                    "point_channel_voltages": np.asarray(
+                        channel_values, dtype=np.float32
+                    ),
+                }
+                if channel_keys
+                else {}
+            ),
         }])
         setpoints = _list_column([detector_setpoints], np.float32)
         return ak.Array({
@@ -622,11 +651,49 @@ class ExperimentScanner:
             ),
         }
 
-    async def run(self, voltage_points: list[float]) -> Path:
-        """Run the scan through all voltage points and return the ROOT path."""
+    async def run(
+        self,
+        voltage_points: list[float],
+        channel_points: Optional[dict[tuple[int, int, int], list[float]]] = None,
+    ) -> Path:
+        """Run the scan through all voltage points and return the ROOT path.
+
+        With ``channel_points`` each point sets every listed channel to its
+        own value for that point (all lists must have the same length);
+        unlisted channels are left untouched. Without it, every point applies
+        one common voltage to all HV channels.
+        """
+        points: list[Any]
+        if channel_points:
+            lengths = {len(values) for values in channel_points.values()}
+            if len(lengths) != 1:
+                raise ValueError(
+                    f"Per-channel voltage points must all have the same length, got {sorted(lengths)}"
+                )
+            count = lengths.pop()
+            if count == 0:
+                raise ValueError("Per-channel voltage points must not be empty")
+            known = set(self.hv_monitor.channels)
+            unknown = [key for key in channel_points if key not in known]
+            if unknown:
+                raise ValueError(f"Voltage points for unknown HV channels: {unknown}")
+            point_targets = [
+                {key: float(channel_points[key][idx]) for key in channel_points}
+                for idx in range(count)
+            ]
+            points = [
+                {
+                    f"{ps_id}:{slot}:{channel}": value
+                    for (ps_id, slot, channel), value in sorted(targets.items())
+                }
+                for targets in point_targets
+            ]
+        else:
+            points = [float(v) for v in voltage_points]
+            point_targets = [{} for _ in points]
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self._stop_requested = False
-        self._points_total = len(voltage_points)
+        self._points_total = len(points)
         self._current_point = -1
         self._scan_started = time.monotonic()
         file_path = self.output_dir / f"scan_{self.scan_id:06d}.root"
@@ -641,7 +708,7 @@ class ExperimentScanner:
                 "autosave_interval_seconds": self.autosave_interval_seconds,
                 "env_correction_mode": self.env_correction_mode,
             },
-            point_voltages=voltage_points,
+            point_voltages=points,
             autosave_interval_events=self.autosave_interval_events,
             autosave_interval_seconds=self.autosave_interval_seconds,
             scan_id=self.scan_id,
@@ -650,11 +717,11 @@ class ExperimentScanner:
             await self._configure_vme_modules()
             await self._configure_digitizers()
             await self._init_env_correction()
-            for point_idx, voltage in enumerate(voltage_points):
+            for point_idx, voltage in enumerate(points):
                 if self._stop_requested:
                     break
                 self._current_point = point_idx
-                await self._run_point(point_idx, voltage)
+                await self._run_point(point_idx, voltage, point_targets[point_idx])
             if self._stop_requested:
                 self._leave_hv_safe()
                 self.writer.close(status="stopped")
@@ -675,29 +742,56 @@ class ExperimentScanner:
         finally:
             await self._close_digitizers()
 
-    async def _run_point(self, point_idx: int, voltage: float) -> None:
-        _LOG.info("Point %d: setting voltage to %.1f V", point_idx, voltage)
+    async def _run_point(
+        self,
+        point_idx: int,
+        voltage: float | dict,
+        point_targets: Optional[dict[tuple[int, int, int], float]] = None,
+    ) -> None:
+        per_channel = isinstance(voltage, dict)
+        base_targets: dict[tuple[int, int, int], float] = (
+            dict(point_targets or voltage) if per_channel else {}
+        )
+        label = (
+            ", ".join(f"PS{p} ch{s}/{c}={v:.1f}V" for (p, s, c), v in sorted(base_targets.items()))
+            if per_channel
+            else f"{voltage:.1f} V"
+        )
+        _LOG.info("Point %d: setting voltage to %s", point_idx, label)
         self.writer.add_point(point_idx)
         point_start = time.monotonic()
         targets: dict[tuple[int, int, int], float] = {}
         if self.env_controller is not None:
-            self.env_controller.set_working_value(float(voltage))
-            commanded = {
-                (ch.ps_id, ch.slot, ch.channel): float(voltage)
-                for ch in self.env_controller.channels
-            }
+            if per_channel:
+                commanded = {
+                    (ch.ps_id, ch.slot, ch.channel): base_targets[
+                        (ch.ps_id, ch.slot, ch.channel)
+                    ]
+                    for ch in self.env_controller.channels
+                    if (ch.ps_id, ch.slot, ch.channel) in base_targets
+                }
+                self.env_controller.set_working_value(commanded)
+            else:
+                self.env_controller.set_working_value(float(voltage))
+                commanded = {
+                    (ch.ps_id, ch.slot, ch.channel): float(voltage)
+                    for ch in self.env_controller.channels
+                }
             resolved, rows = await self.env_controller.resolve_commanded(commanded)
             targets.update(resolved)
             await self._record_adjustment_rows(rows)
-        self._set_voltage(voltage, targets)
-        await self._wait_for_ramp(voltage, targets)
+        targets = {**base_targets, **targets}
+        self._set_voltage(None if per_channel else voltage, targets)
+        await self._wait_for_ramp(None if per_channel else voltage, targets)
         self._clear_vme_modules()
 
         # Always take at least one monitoring sample per point.
         self._poll_and_record_hv(point_idx)
         self._next_hv_poll = time.monotonic() + 1.0 / self.hv_monitoring_rate_hz
 
-        await self._begin_digitizer_point(point_idx, voltage, targets)
+        await self._begin_digitizer_point(
+            point_idx, None if per_channel else voltage, targets
+        )
         events_written = 0
         try:
             while events_written < self.triggers_per_point and not self._stop_requested:
@@ -720,11 +814,13 @@ class ExperimentScanner:
 
     def _set_voltage(
         self,
-        voltage: float,
+        voltage: Optional[float],
         targets: Optional[dict[tuple[int, int, int], float]] = None,
     ) -> None:
         for ps_id, slot, channel in self.hv_monitor.channels:
             key = (ps_id, slot, channel)
+            if voltage is None and key not in (targets or {}):
+                continue  # per-channel point: leave unlisted channels alone
             target = float((targets or {}).get(key, voltage))
             ps_iface = self.ps_interfaces[ps_id]
             with ps_session(ps_iface):
@@ -748,7 +844,7 @@ class ExperimentScanner:
 
     async def _wait_for_ramp(
         self,
-        target_voltage: float,
+        target_voltage: Optional[float],
         targets: Optional[dict[tuple[int, int, int], float]] = None,
     ) -> None:
         deadline = time.monotonic() + self.ramp_timeout_seconds
@@ -758,6 +854,8 @@ class ExperimentScanner:
             all_settled = True
             for ps_id, slot, channel in self.hv_monitor.channels:
                 key = (ps_id, slot, channel)
+                if target_voltage is None and key not in (targets or {}):
+                    continue  # per-channel point: only listed channels ramp
                 target = float((targets or {}).get(key, target_voltage))
                 ps_iface = self.ps_interfaces[ps_id]
                 with ps_session(ps_iface):
@@ -1049,7 +1147,7 @@ class ExperimentScanner:
     async def _begin_digitizer_point(
         self,
         point_idx: int,
-        voltage: float,
+        voltage: Optional[float],
         targets: Optional[dict[tuple[int, int, int], float]] = None,
     ) -> None:
         self._active_digitizer_points = []
@@ -1057,7 +1155,14 @@ class ExperimentScanner:
             {
                 "slot": slot,
                 "channel": channel,
-                "voltage": float((targets or {}).get((ps_id, slot, channel), voltage)),
+                "voltage": float(
+                    (targets or {}).get(
+                        (ps_id, slot, channel),
+                        voltage
+                        if voltage is not None
+                        else self._saved_setpoints.get((ps_id, slot, channel), 0.0),
+                    )
+                ),
             }
             for ps_id, slot, channel in self.hv_monitor.channels
         ]

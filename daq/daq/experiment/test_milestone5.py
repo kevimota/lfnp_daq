@@ -1557,3 +1557,109 @@ async def test_adjustment_warning_notifies():
     # Only the warning row notifies.
     assert len(notifier.calls) == 1
     assert notifier.calls[0][0] == 5
+
+
+def _two_hv_setup():
+    detector = SimpleNamespace(id=1, name="TestDet")
+    channels = [
+        SimpleNamespace(
+            id=11, detector_id=1, power_supply_id=1, slot=0, channel=1,
+            kind="hv", label="chA", standby_value=10.0, working_value=500.0, unit="V",
+        ),
+        SimpleNamespace(
+            id=12, detector_id=1, power_supply_id=1, slot=0, channel=2,
+            kind="hv", label="chB", standby_value=10.0, working_value=600.0, unit="V",
+        ),
+    ]
+    experiment = Experiment(name="TwoHV")
+    experiment.add_detector(DetectorRef(name="TestDet"))
+    return detector, channels, experiment
+
+
+def _unified_ctx(experiment, ps, tmpdir):
+    return TaskContext(
+        task_fsm=TaskFSM(),
+        resource_arbiter=ResourceArbiter(),
+        workflow_run_id=7,
+        task_run_id=7001,
+        data_path=tmpdir,
+        hardware_handles={
+            "experiment": experiment,
+            "ps_interfaces": {1: ps},
+            "hv_channels": [(1, 0, 1), (1, 0, 2)],
+            "vme_modules": {},
+            "digitizers": {},
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_unified_scan_per_channel_points(monkeypatch):
+    detector, channels, experiment = _two_hv_setup()
+    monkeypatch.setattr(
+        "daq.core.db.get_session",
+        lambda: _FakeDBSession(detector, channels),
+    )
+    ps = SimCaenPS(n_channels=8, svmax=3000.0, ramp_rate=50000.0)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        task = UnifiedScanTask(
+            task_run_id=7001,
+            params={
+                "channel_points": [
+                    {"detector": "TestDet", "channel": "chA", "points": [100.0, 300.0]},
+                    {"detector": "TestDet", "channel": "chB", "points": [400.0, 200.0]},
+                ],
+                "trigger_mode": "software",
+                "triggers_per_point": 1,
+                "env_correction_mode": "off",
+            },
+        )
+        result = await task.execute(_unified_ctx(experiment, ps, tmpdir))
+
+    assert result["success"] is True
+    assert ps._vset[1] == pytest.approx(300.0)
+    assert ps._vset[2] == pytest.approx(200.0)
+
+
+@pytest.mark.asyncio
+async def test_unified_scan_unknown_channel_rejected_before_hv(monkeypatch):
+    detector, channels, experiment = _two_hv_setup()
+    monkeypatch.setattr(
+        "daq.core.db.get_session",
+        lambda: _FakeDBSession(detector, channels),
+    )
+    ps = SimCaenPS(n_channels=8, svmax=3000.0, ramp_rate=50000.0)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        task = UnifiedScanTask(
+            task_run_id=7002,
+            params={
+                "channel_points": [
+                    {"detector": "TestDet", "channel": "nope", "points": [100.0]},
+                ],
+                "trigger_mode": "software",
+                "triggers_per_point": 1,
+                "env_correction_mode": "off",
+            },
+        )
+        result = await task.execute(_unified_ctx(experiment, ps, tmpdir))
+
+    assert result["success"] is False
+    assert "unknown HV channel" in result["error"]
+    assert ps._vset[1] == pytest.approx(0.0)
+
+
+def test_unified_scan_params_reject_both_modes_and_mismatch():
+    with pytest.raises(Exception, match="not both"):
+        UnifiedScanParams(
+            voltage_points=[100.0],
+            channel_points=[{"detector": "D", "channel": "c", "points": [1.0]}],
+        )
+    with pytest.raises(Exception, match="same length"):
+        UnifiedScanParams(
+            channel_points=[
+                {"detector": "D", "channel": "a", "points": [1.0]},
+                {"detector": "D", "channel": "b", "points": [1.0, 2.0]},
+            ]
+        )
+    with pytest.raises(Exception, match="needs voltage_points"):
+        UnifiedScanParams()

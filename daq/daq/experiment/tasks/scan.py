@@ -10,7 +10,7 @@ import os
 from datetime import datetime, UTC
 
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Literal, Optional
 
 from ..tasks import Task, TaskContext
 from ..fsm import TaskState
@@ -28,8 +28,14 @@ _LOG = logging.getLogger("daq.experiment.scan")
 
 class ScanParams(BaseModel):
     """Parameters for a scan task."""
-    scan_type: str  # "hv_scan" or "digitizer_scan"
-    voltage_points: list[list[dict]] = Field(default_factory=list)
+    scan_type: Literal["hv_scan", "digitizer_scan"] = Field(
+        default="hv_scan",
+        description="Scan type: hv_scan measures HV current per point; digitizer_scan also records digitizer waveforms",
+    )
+    voltage_points: list[list[dict]] = Field(
+        default_factory=list,
+        description="One entry per scan point; each entry is a list of {slot, channel, voltage} channels",
+    )
     wait_time_seconds: int = 30
     sample_interval_seconds: float = 1.0
     number_of_samples: int = 60

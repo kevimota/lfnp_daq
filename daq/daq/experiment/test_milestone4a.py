@@ -333,6 +333,64 @@ async def test_explicit_hv_channels_scan():
             assert len(hv["hv_vset"].array()[0]) == 2
 
 
+@pytest.mark.asyncio
+async def test_per_channel_voltage_points_scan():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        experiment = Experiment(name="PerChannelHV")
+        ps = SimCaenPS(n_channels=8, svmax=3000.0, ramp_rate=5000.0)
+        scanner = ExperimentScanner(
+            experiment=experiment,
+            ps_interfaces={1: ps},
+            vme_modules={},
+            digitizers={},
+            output_dir=Path(tmpdir),
+            trigger_mode="software",
+            triggers_per_point=1,
+            hv_channels=[(1, 0, 1), (1, 0, 2), (1, 0, 3)],
+        )
+
+        path = await scanner.run(
+            [],
+            channel_points={
+                (1, 0, 1): [100.0, 300.0],
+                (1, 0, 2): [400.0, 200.0],
+            },
+        )
+
+        # Last point wins; the unlisted channel is never touched.
+        assert ps._vset[1] == pytest.approx(300.0)
+        assert ps._vset[2] == pytest.approx(200.0)
+        assert ps.read_status(0, 3)["is_on"] is False
+        manifest = json.loads((Path(tmpdir) / "manifest.json").read_text())
+        assert manifest["points"][0]["voltages"] == {"1:0:1": 100.0, "1:0:2": 400.0}
+        assert manifest["points"][1]["voltages"] == {"1:0:1": 300.0, "1:0:2": 200.0}
+        with uproot.open(path) as f:
+            meta = f["meta"]["point_parameters"].array()[0]
+            assert list(meta["point_channel_keys"]) == ["1:0:1", "1:0:2"]
+            assert list(meta["point_channel_voltages"]) == pytest.approx(
+                [100.0, 400.0, 300.0, 200.0]
+            )
+
+
+@pytest.mark.asyncio
+async def test_per_channel_voltage_points_length_mismatch_rejected():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        scanner = ExperimentScanner(
+            experiment=Experiment(name="MismatchHV"),
+            ps_interfaces={1: SimCaenPS(n_channels=8, svmax=3000.0)},
+            vme_modules={},
+            digitizers={},
+            output_dir=Path(tmpdir),
+            trigger_mode="software",
+            triggers_per_point=1,
+            hv_channels=[(1, 0, 1), (1, 0, 2)],
+        )
+        with pytest.raises(ValueError, match="same length"):
+            await scanner.run(
+                [], channel_points={(1, 0, 1): [100.0], (1, 0, 2): [100.0, 200.0]}
+            )
+
+
 class FakeVME:
     """Small VME event source with controllable counters/status."""
 
