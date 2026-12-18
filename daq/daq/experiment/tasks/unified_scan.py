@@ -8,7 +8,7 @@ import asyncio
 import logging
 import math
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -37,7 +37,9 @@ class UnifiedScanParams(BaseModel):
         default_factory=list,
         description="Per-detector-channel voltage points. Every list must have the same length; unlisted channels are left untouched",
     )
-    trigger_mode: str = Field(default="external", description="Trigger mode: 'external' or 'software'")
+    trigger_mode: Literal["external", "software"] = Field(
+        default="external", description="Trigger mode: external (hardware) or software"
+    )
     triggers_per_point: int = Field(default=1000, description="Number of triggers per voltage point")
     hv_monitoring_rate_hz: float = Field(default=1.0, description="HV monitoring rate in Hz")
     autosave_interval_events: int = Field(default=100, description="AutoSave every N events")
