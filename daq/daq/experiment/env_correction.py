@@ -269,6 +269,7 @@ class EnvCorrectionController:
         monotonic_fn: Optional[Callable[[], float]] = None,
         ramp_tolerance_v: float = 1.0,
         ramp_timeout_seconds: float = 300.0,
+        abort=None,
     ):
         if mode not in ("off", "dry_run", "active"):
             raise ValueError(f"Invalid env_correction_mode: {mode}")
@@ -286,6 +287,7 @@ class EnvCorrectionController:
         self.monotonic_fn = monotonic_fn or time.monotonic
         self.ramp_tolerance_v = float(ramp_tolerance_v)
         self.ramp_timeout_seconds = float(ramp_timeout_seconds)
+        self._abort = abort
 
         self._svmax: dict[tuple[int, int, int], float] = {}
         self._formulas: dict[str, SafeFormula] = {}
@@ -817,7 +819,10 @@ class EnvCorrectionController:
         ps_id, slot, channel = key
         ps_iface = self.ps_interfaces[ps_id]
         deadline = self.monotonic_fn() + self.ramp_timeout_seconds
+        near = 0
         while True:
+            if self._abort is not None and self._abort():
+                return
             if self.monotonic_fn() > deadline:
                 raise TimeoutError(
                     f"HV ramp timeout for PS{ps_id} {slot}/{channel} -> {target} V"
@@ -836,8 +841,17 @@ class EnvCorrectionController:
                     )
                 vmon = ps_iface.read_voltage(slot, channel)
             ramping = status.get("ramping_up") or status.get("ramping_down")
-            if not ramping and abs(vmon - target) <= self.ramp_tolerance_v:
+            tolerance_v = max(self.ramp_tolerance_v, abs(target) * 0.10)
+            close = abs(vmon - target) <= tolerance_v
+            if close and not ramping:
                 return
+            # The CAEN ramping bit can stick; trust two in-tolerance reads.
+            if close:
+                near += 1
+                if near >= 2:
+                    return
+            else:
+                near = 0
             await asyncio.sleep(0.005)
 
     def status_summary(self) -> str:

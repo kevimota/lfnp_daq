@@ -677,3 +677,61 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+class _OffsetPS(SimCaenPS):
+    """Supply regulating a few volts off setpoint (within display tolerance)."""
+
+    def read_voltage(self, slot, channel):
+        return super().read_voltage(slot, channel) + 4.0
+
+
+@pytest.mark.asyncio
+async def test_scan_stop_during_ramp_wait_returns_promptly():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        ps = SimCaenPS(n_channels=8, svmax=3000.0, ramp_rate=5000.0)
+        ps.read_voltage = lambda slot, channel: 0.0  # never settles
+        scanner = ExperimentScanner(
+            experiment=Experiment(name="StopRamp"),
+            ps_interfaces={1: ps},
+            vme_modules={},
+            digitizers={},
+            output_dir=Path(tmpdir),
+            trigger_mode="software",
+            triggers_per_point=1,
+            hv_channels=[(1, 0, 1)],
+            ramp_timeout_seconds=30.0,
+        )
+        run = asyncio.create_task(scanner.run([500.0]))
+        for _ in range(200):
+            if scanner.writer is not None:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        scanner.stop()
+        await asyncio.wait_for(run, timeout=5)
+
+        assert ps._vset[1] == pytest.approx(0.0)
+        assert ps.read_status(0, 1)["is_on"] is False
+        manifest = json.loads((Path(tmpdir) / "manifest.json").read_text())
+        assert manifest["status"] == "stopped"
+        assert manifest["points"][0]["status"] == "stopped"
+
+
+@pytest.mark.asyncio
+async def test_scan_ramp_settles_within_display_tolerance():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        ps = _OffsetPS(n_channels=8, svmax=3000.0, ramp_rate=50000.0)
+        scanner = ExperimentScanner(
+            experiment=Experiment(name="OffsetSettle"),
+            ps_interfaces={1: ps},
+            vme_modules={},
+            digitizers={},
+            output_dir=Path(tmpdir),
+            trigger_mode="software",
+            triggers_per_point=1,
+            hv_channels=[(1, 0, 1)],
+        )
+        await asyncio.wait_for(scanner.run([500.0]), timeout=10)
+        manifest = json.loads((Path(tmpdir) / "manifest.json").read_text())
+        assert manifest["status"] == "completed"

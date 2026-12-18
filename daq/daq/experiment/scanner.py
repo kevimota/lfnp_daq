@@ -553,6 +553,7 @@ class ExperimentScanner:
             monotonic_fn=self._monotonic_fn,
             ramp_tolerance_v=self.ramp_tolerance_v,
             ramp_timeout_seconds=self.ramp_timeout_seconds,
+            abort=lambda: self._stop_requested,
         )
         await self.env_controller.prepare()
         self._update_correction_manifest()
@@ -743,6 +744,23 @@ class ExperimentScanner:
             else:
                 self.writer.close(status="completed")
             return file_path
+        except asyncio.CancelledError:
+            # Grace-cancel from the orchestrator after a stop that did not
+            # take effect: leave HV safe and close out as stopped, then
+            # return normally so the task reports the stop.
+            self._stop_requested = True
+            try:
+                asyncio.current_task().uncancel()
+            except Exception:
+                pass
+            _LOG.warning("Scan cancelled; leaving HV safe")
+            self._leave_hv_safe()
+            if self.writer is not None:
+                try:
+                    self.writer.close(status="stopped")
+                except Exception:
+                    _LOG.exception("Failed to close scan file after cancellation")
+            return file_path
         except Exception:
             self.writer.status = "failed"
             for idx, point_status in self.writer.point_status.items():
@@ -797,7 +815,12 @@ class ExperimentScanner:
             await self._record_adjustment_rows(rows)
         targets = {**base_targets, **targets}
         self._set_voltage(None if per_channel else voltage, targets)
-        await self._wait_for_ramp(None if per_channel else voltage, targets)
+        settled = await self._wait_for_ramp(None if per_channel else voltage, targets)
+        if not settled:
+            duration = time.monotonic() - point_start
+            self.writer.finish_point(point_idx, duration, status="stopped")
+            _LOG.info("Point %d stopped during ramp", point_idx)
+            return
         self._clear_vme_modules()
 
         # Always take at least one monitoring sample per point.
@@ -807,6 +830,17 @@ class ExperimentScanner:
         await self._begin_digitizer_point(
             point_idx, None if per_channel else voltage, targets
         )
+        if self.trigger_mode == "software":
+            triggerable = any(
+                hasattr(m, "trigger") or hasattr(m, "software_trigger")
+                for m in self.vme_modules.values()
+            ) or any(hasattr(d, "send_sw_trigger") for d in self.digitizers.values())
+            if not triggerable:
+                _LOG.warning(
+                    "Point %d: software trigger mode but no VME module or "
+                    "digitizer can be triggered; events will be empty",
+                    point_idx,
+                )
         events_written = 0
         try:
             while events_written < self.triggers_per_point and not self._stop_requested:
@@ -868,9 +902,13 @@ class ExperimentScanner:
         self,
         target_voltage: Optional[float],
         targets: Optional[dict[tuple[int, int, int], float]] = None,
-    ) -> None:
+    ) -> bool:
+        """Wait for ramp targets to settle. Returns False when stopped."""
         deadline = time.monotonic() + self.ramp_timeout_seconds
+        near: dict[tuple[int, int, int], int] = {}
         while True:
+            if self._stop_requested:
+                return False
             if time.monotonic() > deadline:
                 raise TimeoutError(f"Ramp timeout after {self.ramp_timeout_seconds}s")
             all_settled = True
@@ -891,12 +929,24 @@ class ExperimentScanner:
                             f"PS{ps_id} ch{slot}/{channel} tripped during ramp"
                         )
                     vmon = ps_iface.read_voltage(slot, channel)
-                if status.get("ramping_up") or status.get("ramping_down"):
-                    all_settled = False
-                elif abs(vmon - target) > self.ramp_tolerance_v:
-                    all_settled = False
+                # Match the detector-display tolerance: regulation offset
+                # grows with the setpoint, a flat 1 V waits forever.
+                tolerance_v = max(self.ramp_tolerance_v, abs(target) * 0.10)
+                ramping = status.get("ramping_up") or status.get("ramping_down")
+                close = abs(vmon - target) <= tolerance_v
+                if close and not ramping:
+                    near.pop(key, None)
+                    continue
+                # The CAEN ramping bit can stick; trust two in-tolerance reads.
+                if close:
+                    near[key] = near.get(key, 0) + 1
+                    if near[key] >= 2:
+                        continue
+                else:
+                    near[key] = 0
+                all_settled = False
             if all_settled:
-                return
+                return True
             await asyncio.sleep(0.05)
 
     def _poll_and_record_hv(self, point_idx: int) -> None:

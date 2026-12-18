@@ -128,6 +128,7 @@ class WorkflowContext:
         from ..core.websocket import DataBroadcaster
         self.broadcaster = DataBroadcaster()
         self._stop_requested = False
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
 
 
 class WorkflowOrchestrator:
@@ -139,6 +140,9 @@ class WorkflowOrchestrator:
         self._broadcasters: dict[int, Any] = {}  # experiment_id -> shared broadcaster
         self._arbiter = get_arbiter()
         self._notifier = notifier
+        # After a stop request, cancel a workflow that still has not finished
+        # so its resource locks are released instead of blocking new runs.
+        self.stop_grace_seconds = 15.0
 
     def broadcaster_for(self, experiment_id: int):
         """Return the experiment-wide broadcaster shared by all its workflows."""
@@ -213,6 +217,10 @@ class WorkflowOrchestrator:
 
         ctx.started_at = datetime.now(UTC)
         self._workflows[workflow_run_id] = ctx
+        try:
+            ctx._loop = asyncio.get_running_loop()
+        except RuntimeError:
+            ctx._loop = None
 
         # Launch the workflow execution loop
         ctx.task_task = asyncio.create_task(self._run_workflow(ctx))
@@ -240,7 +248,38 @@ class WorkflowOrchestrator:
             ctx.experiment_fsm.stop()
 
         _LOG.info("Stop requested for workflow run %d", workflow_run_id)
+        self._schedule_grace_cancel(ctx)
         return True
+
+    def _schedule_grace_cancel(self, ctx: WorkflowContext) -> None:
+        """Cancel the workflow task if it ignores the stop past the grace period.
+
+        stop_workflow may run in a worker thread (sync FastAPI route), so the
+        coroutine is scheduled thread-safely on the workflow's own loop.
+        """
+        if ctx.task_task is None or ctx.task_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = ctx._loop
+        if loop is None or loop.is_closed():
+            return
+        asyncio.run_coroutine_threadsafe(
+            self._cancel_after_grace(ctx.workflow_run_id), loop
+        )
+
+    async def _cancel_after_grace(self, workflow_run_id: int) -> None:
+        await asyncio.sleep(self.stop_grace_seconds)
+        ctx = self._workflows.get(workflow_run_id)
+        if ctx is None or ctx.task_task is None or ctx.task_task.done():
+            return
+        _LOG.warning(
+            "Workflow %d ignored stop for %.0fs; cancelling",
+            workflow_run_id,
+            self.stop_grace_seconds,
+        )
+        ctx.task_task.cancel()
 
     def pause_workflow(self, workflow_run_id: int) -> bool:
         """Pause the current task."""
@@ -568,6 +607,19 @@ class WorkflowOrchestrator:
                     ctx.experiment_fsm.stopped()
                     _LOG.info("Workflow %d stopped by user", ctx.workflow_run_id)
 
+        except asyncio.CancelledError:
+            # Grace-cancel after an ignored stop: uncancel so the finally
+            # teardown (HV end policy, lock release) can still run.
+            try:
+                asyncio.current_task().uncancel()
+            except Exception:
+                pass
+            _LOG.warning("Workflow %d cancelled after stop grace period", ctx.workflow_run_id)
+            ctx._stop_requested = True
+            if ctx.experiment_fsm.state == ExperimentState.RUNNING:
+                ctx.experiment_fsm.stop()
+            if ctx.experiment_fsm.state == ExperimentState.STOPPING:
+                ctx.experiment_fsm.stopped()
         except Exception as e:
             _LOG.exception("Workflow %d fatal error: %s", ctx.workflow_run_id, e)
             ctx.experiment_fsm.fail(str(e))

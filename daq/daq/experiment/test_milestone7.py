@@ -711,6 +711,8 @@ def test_task_types_endpoint_lists_registered_tasks():
     assert resp.status_code == 200, resp.text
     types = {item["type"]: item["schema"] for item in resp.json()}
     assert "stable_run" in types
+    assert "scan" in types
+    assert "unified_scan" not in types
     assert "duration_s" in types["stable_run"]["properties"]
     assert "detector_names" in types["apply_detector_state"]["properties"]
 
@@ -830,3 +832,42 @@ async def test_workflow_broadcasts_state_heartbeat(tmp_path):
     final = payloads[-1]["workflows"][0]
     assert final["workflow_run_id"] == 302
     assert final["state"] in ("completed", "stopped")
+
+
+@pytest.mark.asyncio
+async def test_stop_grace_cancels_workflow_that_ignores_stop(monkeypatch):
+    async def fake_ramp(detector_names, action, **kwargs):
+        return {"action": action, "detectors": {}, "errors": []}
+
+    monkeypatch.setattr("daq.experiment.safety.ramp_detectors_to_safe_state", fake_ramp)
+
+    experiment = Experiment(name="GraceExp")
+    experiment.add_detector(DetectorRef(name="TestDet"))
+    with tempfile.TemporaryDirectory() as tmpdir:
+        orchestrator = WorkflowOrchestrator(data_path=tmpdir, notifier=_FakeNotifier())
+        orchestrator.stop_grace_seconds = 0.2
+        ctx = orchestrator.start_workflow(
+            experiment_id=1, workflow_run_id=401, definition_version_id=1,
+            tasks=[{
+                "type": "wait",
+                "params": {"duration_seconds": 30, "interruptible": False},
+            }],
+            experiment=experiment,
+            trip_policy={"on_stop": "keep"},
+        )
+        for _ in range(300):
+            if ctx.task_fsm.state == TaskState.WAITING:
+                break
+            await asyncio.sleep(0.01)
+        assert ctx.task_fsm.state == TaskState.WAITING
+
+        assert orchestrator.stop_workflow(401) is True
+        await asyncio.wait_for(ctx.task_task, timeout=5)
+
+        # Workflow unwound and released its locks for the next run.
+        assert orchestrator.get_context(401) is None
+        success, _ = orchestrator._arbiter.acquire(
+            {("scan", "all")}, workflow_run_id=999, task_run_id=999
+        )
+        assert success is True
+        orchestrator._arbiter.release_all(999)
