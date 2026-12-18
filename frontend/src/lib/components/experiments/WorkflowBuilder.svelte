@@ -108,6 +108,13 @@
 		return [...all.filter((e) => !isPoints(e)), ...all.filter(isPoints)];
 	}
 
+	function fieldVisible(key: string): boolean {
+		if (draft?.type === 'scan' && key === 'trigger_rate_hz') {
+			return (draft.params.trigger_mode ?? 'external') === 'software';
+		}
+		return true;
+	}
+
 	function unwrap(prop: any): any {
 		if (!prop) return {};
 		const branches = prop.anyOf ?? prop.oneOf;
@@ -175,13 +182,18 @@
 	function summary(task: any): string {
 		const params = task?.params ?? {};
 		if (task?.type === 'scan' || task?.type === 'unified_scan') {
+			const parts: string[] = [];
 			const common = Array.isArray(params.voltage_points) ? params.voltage_points.length : 0;
-			if (common) return `${common} voltage point${common === 1 ? '' : 's'}`;
 			const perChannel: any[] = Array.isArray(params.channel_points) ? params.channel_points : [];
-			if (perChannel.length) {
+			if (common) {
+				parts.push(`${common} voltage point${common === 1 ? '' : 's'}`);
+			} else if (perChannel.length) {
 				const count = perChannel[0]?.points?.length ?? 0;
-				return `${perChannel.length} channel${perChannel.length === 1 ? '' : 's'} × ${count} point${count === 1 ? '' : 's'}`;
+				parts.push(`${perChannel.length} channel${perChannel.length === 1 ? '' : 's'} × ${count} point${count === 1 ? '' : 's'}`);
 			}
+			parts.push(String(params.trigger_mode ?? 'external'));
+			parts.push(`${params.triggers_per_point ?? 1000} triggers`);
+			return parts.join(' · ');
 		}
 		const keys = [
 			'detector_names',
@@ -274,6 +286,9 @@
 			return;
 		}
 		if (draft.type === 'scan') {
+			if ((draft.params.trigger_mode ?? 'external') !== 'software') {
+				delete draft.params.trigger_rate_hz;
+			}
 			const common = draft.params.voltage_points ?? [];
 			const perChannel = draft.params.channel_points ?? [];
 			if (common.length && perChannel.length) {
@@ -401,6 +416,7 @@
 						{@const field = unwrap(prop)}
 						{@const options = optionsFor(field)}
 						{@const required = (schemaFor(draft.type).required ?? []).includes(key)}
+						{#if fieldVisible(key)}
 						<div class="form-control flex flex-col {(key === 'voltage_points' || key === 'channel_points') && draft.type === 'scan' ? 'md:col-span-2' : ''}">
 							<span class="label-text">
 								{field.title ?? key}{#if required}<span class="text-error"> *</span>{/if}
@@ -533,6 +549,7 @@
 								<span class="text-sm opacity-60">{field.description}</span>
 							{/if}
 						</div>
+						{/if}
 					{/each}
 				</div>
 				{#if editorError}
