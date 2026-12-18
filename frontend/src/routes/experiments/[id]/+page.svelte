@@ -33,6 +33,8 @@
 	let members: any[] = $state([]);
 	let allDetectors: any[] = $state([]);
 	let allSensors: any[] = $state([]);
+	let supplies: any[] = $state([]);
+	let digitizers: any[] = $state([]);
 	let detectorNames: string[] = $state([]);
 	let detectorStatus: Record<string, any> = $state({});
 
@@ -454,6 +456,12 @@ exp = Experiment(name="${name}", description="")
 	async function loadTaskTypes() {
 		try {
 			taskTypes = (await api.get('/experiments/task-types')).data;
+		} catch {}
+		try {
+			supplies = (await api.get('/hardware/caen-ps')).data;
+		} catch {}
+		try {
+			digitizers = (await api.get('/hardware/caen-digitizers')).data;
 		} catch {}
 	}
 
@@ -1046,7 +1054,7 @@ exp = Experiment(name="${name}", description="")
 								<label class="text-xs opacity-60">Tasks JSON</label>
 								<textarea class="textarea textarea-bordered h-40 w-full font-mono text-xs" bind:value={workflowJson.tasks}></textarea>
 							{:else}
-								<WorkflowBuilder bind:tasks={workflowTasks} {taskTypes} {detectorNames} {detectorChannels} />
+								<WorkflowBuilder bind:tasks={workflowTasks} {taskTypes} {detectorNames} {detectorChannels} {supplies} {digitizers} />
 							{/if}
 
 							<span class="text-sm font-semibold">HV policy at workflow end</span>

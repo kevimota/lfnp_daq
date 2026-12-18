@@ -11,13 +11,17 @@
 		taskTypes?: TaskTypeInfo[];
 		detectorNames?: string[];
 		detectorChannels?: any[];
+		supplies?: any[];
+		digitizers?: any[];
 	}
 
 	let {
 		tasks = $bindable([]),
 		taskTypes = [],
 		detectorNames = [],
-		detectorChannels = []
+		detectorChannels = [],
+		supplies = [],
+		digitizers = []
 	}: Props = $props();
 
 	// Draft task being edited; null = modal closed. index -1 = new task.
@@ -160,6 +164,46 @@
 
 	function entries(value: any): [string, any][] {
 		return Object.entries(value ?? {});
+	}
+
+	// Voltage-point editors are wide; render them last, full width.
+	function orderedEntries(value: any): [string, any][] {
+		const all = entries(value);
+		const isPoints = ([key]: [string, any]) => key === 'voltage_points' || key === 'channel_points';
+		return [...all.filter((e) => !isPoints(e)), ...all.filter(isPoints)];
+	}
+
+	const DIGITIZER_ONLY = new Set([
+		'digitizer_id',
+		'trigger_mode',
+		'trigger_frequency_hz',
+		'sampling_frequency_hz',
+		'number_of_triggers',
+		'record_length',
+		'post_trigger_size',
+		'dc_offset',
+		'channels'
+	]);
+	const FAST_TRIGGER_ONLY = new Set([
+		'fast_trigger_digitizing',
+		'fast_trigger_threshold',
+		'fast_trigger_dc_offset',
+		'fast_trigger_edge'
+	]);
+
+	function selectedDigitizerSupportsFastTrigger(): boolean {
+		// DT5742 is board_model 18 (X742 driver).
+		return digitizers.find((d: any) => d.id === draft?.params?.digitizer_id)?.board_model === 18;
+	}
+
+	function fieldVisible(key: string): boolean {
+		if (!draft || draft.type !== 'scan') return true;
+		const scanType = draft.params.scan_type ?? 'hv_scan';
+		if (FAST_TRIGGER_ONLY.has(key)) {
+			return scanType === 'digitizer_scan' && selectedDigitizerSupportsFastTrigger();
+		}
+		if (DIGITIZER_ONLY.has(key)) return scanType === 'digitizer_scan';
+		return true;
 	}
 
 	function unwrap(prop: any): any {
@@ -312,6 +356,14 @@
 	}
 
 	function saveDraft() {
+		if (draft.type === 'scan') {
+			const scanType = draft.params.scan_type ?? 'hv_scan';
+			if (scanType !== 'digitizer_scan') {
+				for (const key of [...DIGITIZER_ONLY, ...FAST_TRIGGER_ONLY]) delete draft.params[key];
+			} else if (!selectedDigitizerSupportsFastTrigger()) {
+				for (const key of FAST_TRIGGER_ONLY) delete draft.params[key];
+			}
+		}
 		const missing = missingRequired();
 		if (missing.length) {
 			editorError = `Missing required: ${missing.join(', ')}`;
@@ -441,10 +493,11 @@
 				</div>
 
 				<div class="grid gap-4 md:grid-cols-2">
-					{#each entries(schemaFor(draft.type).properties) as [key, prop]}
+					{#each orderedEntries(schemaFor(draft.type).properties) as [key, prop]}
 						{@const field = unwrap(prop)}
 						{@const options = optionsFor(field)}
 						{@const required = (schemaFor(draft.type).required ?? []).includes(key)}
+						{#if fieldVisible(key)}
 						<div class="form-control flex flex-col">
 							<span class="label-text">
 								{field.title ?? key}{#if required}<span class="text-error"> *</span>{/if}
@@ -562,6 +615,34 @@
 										<button type="button" class="btn btn-outline btn-sm" onclick={generateScanPoints}>Generate points</button>
 									</div>
 								</div>
+							{:else if draft.type === 'scan' && key === 'power_supply_id' && supplies.length}
+								<select
+									class="select select-bordered w-full"
+									value={draft.params[key] ?? ''}
+									onchange={(e) => {
+										const v = e.currentTarget.value;
+										setParam(key, v === '' ? null : Number(v));
+									}}
+								>
+									<option value="">None</option>
+									{#each supplies as ps (ps.id)}
+										<option value={ps.id}>{ps.name ?? `Power supply ${ps.id}`}</option>
+									{/each}
+								</select>
+							{:else if draft.type === 'scan' && key === 'digitizer_id' && digitizers.length}
+								<select
+									class="select select-bordered w-full"
+									value={draft.params[key] ?? ''}
+									onchange={(e) => {
+										const v = e.currentTarget.value;
+										setParam(key, v === '' ? null : Number(v));
+									}}
+								>
+									<option value="">None</option>
+									{#each digitizers as dig (dig.id)}
+										<option value={dig.id}>{dig.name ?? `Digitizer ${dig.id}`} (DT{dig.board_model})</option>
+									{/each}
+								</select>
 							{:else if isDetectorSingle(key)}
 								<select
 									class="select select-bordered w-full"
@@ -619,6 +700,7 @@
 								<span class="text-sm opacity-60">{field.description}</span>
 							{/if}
 						</div>
+						{/if}
 					{/each}
 				</div>
 				{#if editorError}
