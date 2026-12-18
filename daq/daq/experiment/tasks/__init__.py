@@ -103,7 +103,6 @@ def _register_builtin_tasks() -> None:
     from .hv_optimization import HVOptimizationTask
     from .pedestal_calibration import PedestalCalibrationTask
     from .run_analysis import RunAnalysisTask
-    from .scan import ScanTask
     from .stable_run import StableRunTask
     from .unified_scan import UnifiedScanTask
     from .wait import WaitTask
@@ -115,9 +114,10 @@ def _register_builtin_tasks() -> None:
         ("hv_optimization", HVOptimizationTask),
         ("pedestal_calibration", PedestalCalibrationTask),
         ("run_analysis", RunAnalysisTask),
-        ("scan", ScanTask),
-        ("stable_run", StableRunTask),
+        ("scan", UnifiedScanTask),
+        # Back-compat alias for saved workflows; hidden from /task-types.
         ("unified_scan", UnifiedScanTask),
+        ("stable_run", StableRunTask),
         ("wait", WaitTask),
     ):
         if task_type not in _task_registry.list():

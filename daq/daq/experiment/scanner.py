@@ -640,8 +640,14 @@ class ExperimentScanner:
 
     def progress(self) -> dict:
         """Live counters for the dashboard."""
+        voltages = None
+        triggers = 0
+        if self.writer is not None and 0 <= self._current_point < len(self.writer.point_voltages):
+            voltages = self.writer.point_voltages[self._current_point]
+            triggers = len(self.writer.point_events.get(self._current_point, []))
         return {
             "kind": "scan",
+            "scan_type": "unified_scan",
             "point_index": self._current_point,
             "points_total": self._points_total,
             "elapsed_s": (
@@ -649,6 +655,11 @@ class ExperimentScanner:
                 if self._scan_started
                 else 0.0
             ),
+            "voltages": voltages,
+            "triggers": triggers,
+            "triggers_target": self.triggers_per_point or None,
+            "samples": None,
+            "samples_target": None,
         }
 
     async def run(

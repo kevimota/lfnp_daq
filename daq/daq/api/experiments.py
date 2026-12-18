@@ -131,6 +131,8 @@ def list_task_types():
     return [
         {"type": name, "schema": registry.get(name).param_schema().model_json_schema()}
         for name in registry.list()
+        # unified_scan is a hidden back-compat alias for scan.
+        if name != "unified_scan"
     ]
 
 

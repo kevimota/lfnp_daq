@@ -364,6 +364,11 @@ async def test_per_channel_voltage_points_scan():
         manifest = json.loads((Path(tmpdir) / "manifest.json").read_text())
         assert manifest["points"][0]["voltages"] == {"1:0:1": 100.0, "1:0:2": 400.0}
         assert manifest["points"][1]["voltages"] == {"1:0:1": 300.0, "1:0:2": 200.0}
+        progress = scanner.progress()
+        assert progress["scan_type"] == "unified_scan"
+        assert progress["triggers"] == 1
+        assert progress["triggers_target"] == 1
+        assert progress["voltages"] == {"1:0:1": 300.0, "1:0:2": 200.0}
         with uproot.open(path) as f:
             meta = f["meta"]["point_parameters"].array()[0]
             assert list(meta["point_channel_keys"]) == ["1:0:1", "1:0:2"]
@@ -612,7 +617,7 @@ async def test_unified_scan_workflow_end_to_end():
             workflow_run_id=1,
             definition_version_id=1,
             tasks=[{
-                "type": "unified_scan",
+                "type": "scan",
                 "params": {
                     "voltage_points": [200.0],
                     "trigger_mode": "software",
