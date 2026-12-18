@@ -29,6 +29,7 @@ from .scanner import (
     ExperimentScanner,
     _empty_string_list,
     _list_column,
+    _next_slot,
     _record_schema,
     _records_to_columns,
     _string_list,
@@ -372,6 +373,7 @@ class StableRunScanner(ExperimentScanner):
         self._last_disk_status: Optional[str] = None
         self._run_started = 0.0
         self._run_finished: Optional[float] = None
+        self._next_trigger = 0.0
 
     def stop(self) -> None:
         self._stop_requested = True
@@ -495,6 +497,7 @@ class StableRunScanner(ExperimentScanner):
                 else None
             )
             self._next_hv_poll = 0.0
+            self._next_trigger = self._run_started
 
             while not self._stop_requested:
                 if deadline is not None and time.monotonic() >= deadline:
@@ -520,9 +523,16 @@ class StableRunScanner(ExperimentScanner):
                 await self._maybe_run_env_correction()
                 self._maybe_poll_hv()
                 await self._send_trigger()
+                written_this_iter = 0
                 for vme_events, flags in self._read_vme_batch():
                     if self._stop_requested or self._pause_requested:
                         break
+                    if (
+                        self.trigger_mode == "external"
+                        and not vme_events
+                        and not self.digitizers
+                    ):
+                        continue
                     if (
                         self.max_events is not None
                         and self._events_total >= self.max_events
@@ -534,6 +544,7 @@ class StableRunScanner(ExperimentScanner):
                     self.writer.write_event(event)
                     self._events_total += 1
                     self._chunk_events += 1
+                    written_this_iter += 1
                     if (
                         self.max_events is not None
                         and self._events_total >= self.max_events
@@ -542,7 +553,20 @@ class StableRunScanner(ExperimentScanner):
                 if self.writer is not None:
                     self.writer.maybe_autosave()
                 if self.trigger_rate_hz and self.trigger_rate_hz > 0:
-                    await asyncio.sleep(1.0 / self.trigger_rate_hz)
+                    period = 1.0 / self.trigger_rate_hz
+                    self._next_trigger += period
+                    delay = self._next_trigger - time.monotonic()
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    else:
+                        # Behind schedule: re-anchor but always yield, or a
+                        # slow iteration would starve the event loop.
+                        self._next_trigger = _next_slot(
+                            self._next_trigger, period, time.monotonic()
+                        )
+                        await asyncio.sleep(0)
+                elif self.trigger_mode == "external" and written_this_iter == 0:
+                    await asyncio.sleep(0.01)
                 else:
                     await asyncio.sleep(0)
 
@@ -654,9 +678,12 @@ class StableRunScanner(ExperimentScanner):
         return snapshot
 
     def _maybe_poll_hv(self) -> None:
-        if time.monotonic() >= self._next_hv_poll:
+        now = time.monotonic()
+        if now >= self._next_hv_poll:
             self._poll_hv()
-            self._next_hv_poll = time.monotonic() + 1.0 / self.hv_monitoring_rate_hz
+            self._next_hv_poll = _next_slot(
+                self._next_hv_poll, 1.0 / self.hv_monitoring_rate_hz, now
+            )
 
     async def _restore_hv_setpoints(self) -> None:
         for key in self.hv_monitor.channels:

@@ -52,11 +52,13 @@ class TaskContext:
         data_path: str,
         broadcaster: Optional["DataBroadcaster"] = None,
         hardware_handles: Optional[dict[str, Any]] = None,
+        task_index: Optional[int] = None,
     ):
         self.task_fsm = task_fsm
         self.resource_arbiter = resource_arbiter
         self.workflow_run_id = workflow_run_id
         self.task_run_id = task_run_id
+        self.task_index = task_index
         self.data_path = data_path
         self.broadcaster = broadcaster
         self.hardware_handles: dict[str, Any] = dict(hardware_handles or {})

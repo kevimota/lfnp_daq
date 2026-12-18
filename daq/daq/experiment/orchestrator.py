@@ -527,6 +527,7 @@ class WorkflowOrchestrator:
                     resource_arbiter=self._arbiter,
                     workflow_run_id=ctx.workflow_run_id,
                     task_run_id=task_id,
+                    task_index=ctx.current_task_index,
                     data_path=ctx.data_path,
                     broadcaster=ctx.broadcaster,
                     hardware_handles=handles,

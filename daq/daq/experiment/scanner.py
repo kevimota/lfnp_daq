@@ -37,6 +37,16 @@ STATUS_TRIGGER_LOST = 2
 STATUS_MISSING_MODULE_DATA = 4
 
 
+def _next_slot(scheduled: float, period: float, now: float) -> float:
+    """Next anchored schedule slot after ``now`` (missed slots are skipped)."""
+    if period <= 0:
+        return now
+    if scheduled > now:
+        return scheduled
+    missed = int((now - scheduled) // period) + 1
+    return scheduled + missed * period
+
+
 class HVTripError(RuntimeError):
     """Raised when an HV channel reports a trip/fault condition."""
 
@@ -480,6 +490,7 @@ class ExperimentScanner:
         persist_db: bool = False,
         notifier: Any = None,
         experiment_id: Optional[int] = None,
+        task_index: Optional[int] = None,
     ):
         if trigger_mode not in ("external", "software"):
             raise ValueError("trigger_mode must be 'external' or 'software'")
@@ -515,6 +526,7 @@ class ExperimentScanner:
         self.persist_db = persist_db
         self.notifier = notifier
         self.experiment_id = experiment_id
+        self.task_index = task_index
         self._saved_setpoints: dict[tuple[int, int, int], float] = {}
         self.writer: Optional[ScanWriter] = None
         self._next_hv_poll = 0.0
@@ -706,12 +718,25 @@ class ExperimentScanner:
         else:
             points = [float(v) for v in voltage_points]
             point_targets = [{} for _ in points]
+        if (
+            self.trigger_mode == "external"
+            and not self.vme_modules
+            and not self.digitizers
+        ):
+            raise ValueError(
+                "External trigger mode needs at least one VME module or digitizer; "
+                "with none installed no triggers can arrive"
+            )
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self._stop_requested = False
         self._points_total = len(points)
         self._current_point = -1
         self._scan_started = time.monotonic()
-        file_path = self.output_dir / f"scan_{self.scan_id:06d}.root"
+        if self.workflow_run_id is not None and self.task_index is not None:
+            file_name = f"scan_{self.workflow_run_id:04d}_t{self.task_index}.root"
+        else:
+            file_name = f"scan_{self.scan_id:06d}.root"
+        file_path = self.output_dir / file_name
         self.writer = ScanWriter(
             file_path,
             self.experiment,
@@ -842,24 +867,47 @@ class ExperimentScanner:
                     point_idx,
                 )
         events_written = 0
+        next_trigger = time.monotonic()
         try:
             while events_written < self.triggers_per_point and not self._stop_requested:
                 await self._maybe_run_env_correction()
                 self._maybe_poll_and_record_hv(point_idx)
                 await self._send_trigger()
+                written_this_iter = 0
                 for vme_events, flags in self._read_vme_batch():
                     if events_written >= self.triggers_per_point or self._stop_requested:
                         break
+                    if (
+                        self.trigger_mode == "external"
+                        and not vme_events
+                        and not self.digitizers
+                    ):
+                        # No hardware data arrived: an external trigger never
+                        # happened, so there is no event to record.
+                        continue
                     event = await self._read_event(events_written, vme_events, flags)
                     self.writer.write_event(point_idx, event)
                     events_written += 1
-                if (
-                    self.trigger_mode == "software"
-                    and self.trigger_rate_hz
-                    and self.trigger_rate_hz > 0
-                    and events_written < self.triggers_per_point
+                    written_this_iter += 1
+                if self.trigger_mode == "software" and self.trigger_rate_hz and self.trigger_rate_hz > 0:
+                    if events_written < self.triggers_per_point:
+                        period = 1.0 / self.trigger_rate_hz
+                        next_trigger += period
+                        delay = next_trigger - time.monotonic()
+                        if delay > 0:
+                            await asyncio.sleep(delay)
+                        else:
+                            # Behind schedule: re-anchor but always yield.
+                            next_trigger = _next_slot(
+                                next_trigger, period, time.monotonic()
+                            )
+                            await asyncio.sleep(0)
+                elif (
+                    self.trigger_mode == "external"
+                    and written_this_iter == 0
+                    and not self._stop_requested
                 ):
-                    await asyncio.sleep(1.0 / self.trigger_rate_hz)
+                    await asyncio.sleep(0.01)
         finally:
             await self._end_digitizer_point()
 
@@ -963,9 +1011,12 @@ class ExperimentScanner:
             raise HVTripError(f"HV fault detected: {details}")
 
     def _maybe_poll_and_record_hv(self, point_idx: int) -> None:
-        if time.monotonic() >= self._next_hv_poll:
+        now = time.monotonic()
+        if now >= self._next_hv_poll:
             self._poll_and_record_hv(point_idx)
-            self._next_hv_poll = time.monotonic() + 1.0 / self.hv_monitoring_rate_hz
+            self._next_hv_poll = _next_slot(
+                self._next_hv_poll, 1.0 / self.hv_monitoring_rate_hz, now
+            )
 
     # ── VME ─────────────────────────────────────────────────────
 

@@ -642,7 +642,7 @@ async def test_unified_scan_workflow_end_to_end():
         assert ctx.experiment_fsm.state == ExperimentState.COMPLETED
         assert ctx.task_fsm.state == TaskState.FINISHED
         data_dir = Path(tmpdir) / "exp_1" / "runs" / "wfr_1"
-        path = data_dir / "scan_001000.root"
+        path = data_dir / "scan_0001_t0.root"
         assert path.exists()
         manifest = json.loads((data_dir / "manifest.json").read_text())
         assert manifest["status"] == "completed"
@@ -735,3 +735,55 @@ async def test_scan_ramp_settles_within_display_tolerance():
         await asyncio.wait_for(scanner.run([500.0]), timeout=10)
         manifest = json.loads((Path(tmpdir) / "manifest.json").read_text())
         assert manifest["status"] == "completed"
+
+
+def test_next_slot_anchors_schedule():
+    from .scanner import _next_slot
+
+    assert _next_slot(10.0, 1.0, 9.0) == 10.0
+    assert _next_slot(10.0, 1.0, 10.4) == 11.0
+    assert _next_slot(10.0, 1.0, 15.9) == 16.0
+    assert _next_slot(10.0, 0.5, 10.5) == 10.5 or _next_slot(10.0, 0.5, 10.5) == 11.0
+
+
+@pytest.mark.asyncio
+async def test_scan_external_without_trigger_source_fails_fast():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        scanner = ExperimentScanner(
+            experiment=Experiment(name="NoSource"),
+            ps_interfaces={1: SimCaenPS(n_channels=8, svmax=3000.0)},
+            vme_modules={},
+            digitizers={},
+            output_dir=Path(tmpdir),
+            trigger_mode="external",
+            triggers_per_point=1,
+            hv_channels=[(1, 0, 1)],
+        )
+        with pytest.raises(ValueError, match="External trigger mode needs"):
+            await scanner.run([500.0])
+
+
+@pytest.mark.asyncio
+async def test_stable_run_external_without_modules_records_no_events():
+    from .stable_run import StableRunScanner
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        ps = SimCaenPS(n_channels=8, svmax=3000.0, ramp_rate=50000.0)
+        ps.set_voltage(0, 1, 500.0)
+        ps.power_on(0, 1)
+        scanner = StableRunScanner(
+            experiment=Experiment(name="HVOnlyStable"),
+            ps_interfaces={1: ps},
+            vme_modules={},
+            digitizers={},
+            output_dir=Path(tmpdir),
+            trigger_mode="external",
+            duration_s=0.3,
+            hv_channels=[(1, 0, 1)],
+            hv_monitoring_rate_hz=20.0,
+            env_correction_mode="off",
+            on_exit="keep",
+        )
+        await asyncio.wait_for(scanner.run(), timeout=10)
+        assert scanner.manifest.data["total_events"] == 0
+        assert scanner.manifest.data["total_hv_samples"] >= 1

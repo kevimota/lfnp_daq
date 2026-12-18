@@ -174,6 +174,7 @@ class UnifiedScanTask(Task):
                 persist_db=bool(context.hardware_handles.get("persist_db")),
                 notifier=context.hardware_handles.get("notifier"),
                 experiment_id=context.hardware_handles.get("experiment_id"),
+                task_index=getattr(context, "task_index", None),
             )
             context.hardware_handles["scanner"] = scanner
 
