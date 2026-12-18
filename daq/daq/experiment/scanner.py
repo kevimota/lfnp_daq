@@ -399,6 +399,7 @@ class ScanWriter:
             "experiment_definition_hash": np.asarray([definition_hash]),
             "scan_parameters": ak.Array([{
                 "trigger_mode": str(self.scan_parameters["trigger_mode"]),
+                "trigger_rate_hz": float(self.scan_parameters.get("trigger_rate_hz") or 0.0),
                 "triggers_per_point": int(self.scan_parameters["triggers_per_point"]),
                 "hv_monitoring_rate_hz": float(self.scan_parameters["hv_monitoring_rate_hz"]),
                 "autosave_interval_events": int(self.scan_parameters["autosave_interval_events"]),
@@ -460,6 +461,7 @@ class ExperimentScanner:
         digitizers: dict,
         output_dir: Path,
         trigger_mode: str = "external",
+        trigger_rate_hz: Optional[float] = None,
         triggers_per_point: int = 1000,
         hv_monitoring_rate_hz: float = 1.0,
         autosave_interval_events: int = 100,
@@ -493,6 +495,7 @@ class ExperimentScanner:
         self.digitizers = digitizers
         self.output_dir = Path(output_dir)
         self.trigger_mode = trigger_mode
+        self.trigger_rate_hz = trigger_rate_hz
         self.triggers_per_point = triggers_per_point
         self.hv_monitoring_rate_hz = hv_monitoring_rate_hz
         self.autosave_interval_events = autosave_interval_events
@@ -713,6 +716,7 @@ class ExperimentScanner:
             self.experiment,
             scan_parameters={
                 "trigger_mode": self.trigger_mode,
+                "trigger_rate_hz": self.trigger_rate_hz,
                 "triggers_per_point": self.triggers_per_point,
                 "hv_monitoring_rate_hz": self.hv_monitoring_rate_hz,
                 "autosave_interval_events": self.autosave_interval_events,
@@ -815,6 +819,13 @@ class ExperimentScanner:
                     event = await self._read_event(events_written, vme_events, flags)
                     self.writer.write_event(point_idx, event)
                     events_written += 1
+                if (
+                    self.trigger_mode == "software"
+                    and self.trigger_rate_hz
+                    and self.trigger_rate_hz > 0
+                    and events_written < self.triggers_per_point
+                ):
+                    await asyncio.sleep(1.0 / self.trigger_rate_hz)
         finally:
             await self._end_digitizer_point()
 

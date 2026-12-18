@@ -1663,3 +1663,14 @@ def test_unified_scan_params_reject_both_modes_and_mismatch():
         )
     with pytest.raises(Exception, match="needs voltage_points"):
         UnifiedScanParams()
+    assert UnifiedScanParams(voltage_points=[100.0]).trigger_rate_hz is None
+    assert (
+        UnifiedScanParams(
+            voltage_points=[100.0],
+            trigger_mode="software",
+            trigger_rate_hz=10.0,
+        ).trigger_rate_hz
+        == 10.0
+    )
+    with pytest.raises(Exception):
+        UnifiedScanParams(voltage_points=[100.0], trigger_rate_hz=0)
