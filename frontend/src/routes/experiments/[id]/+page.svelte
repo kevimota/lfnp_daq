@@ -56,6 +56,21 @@
 	let dashboardDetails = $state(false);
 
 	const selectedRun = $derived(runs.find((r) => r.id === selectedRunId) ?? runs.find((r) => r.live) ?? runs[0] ?? null);
+	const detectorChannels = $derived(
+		detectorNames.flatMap((name) => {
+			const det = allDetectors.find((d: any) => d.name === name);
+			return (det?.channels ?? [])
+				.filter((c: any) => c.kind === 'hv')
+				.map((c: any) => ({
+					detector: name,
+					label: c.label,
+					power_supply_id: c.power_supply_id,
+					slot: c.slot,
+					channel: c.channel,
+					working_value: c.working_value
+				}));
+		})
+	);
 
 	function apiBase(): string {
 		return `${env.PUBLIC_API_URL || 'http://localhost'}:${env.PUBLIC_API_PORT || '8000'}`;
@@ -1031,7 +1046,7 @@ exp = Experiment(name="${name}", description="")
 								<label class="text-xs opacity-60">Tasks JSON</label>
 								<textarea class="textarea textarea-bordered h-40 w-full font-mono text-xs" bind:value={workflowJson.tasks}></textarea>
 							{:else}
-								<WorkflowBuilder bind:tasks={workflowTasks} {taskTypes} {detectorNames} />
+								<WorkflowBuilder bind:tasks={workflowTasks} {taskTypes} {detectorNames} {detectorChannels} />
 							{/if}
 
 							<span class="text-sm font-semibold">HV policy at workflow end</span>
