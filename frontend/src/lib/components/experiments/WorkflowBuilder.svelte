@@ -191,6 +191,12 @@
 		'fast_trigger_edge'
 	]);
 
+	function digitizerModelLabel(boardModel: number): string {
+		if (boardModel === 18) return 'DT5742';
+		if (boardModel === 27) return 'DT5743';
+		return `DT${boardModel}`;
+	}
+
 	function selectedDigitizerSupportsFastTrigger(): boolean {
 		// DT5742 is board_model 18 (X742 driver).
 		return digitizers.find((d: any) => d.id === draft?.params?.digitizer_id)?.board_model === 18;
@@ -498,7 +504,7 @@
 						{@const options = optionsFor(field)}
 						{@const required = (schemaFor(draft.type).required ?? []).includes(key)}
 						{#if fieldVisible(key)}
-						<div class="form-control flex flex-col">
+						<div class="form-control flex flex-col {(key === 'voltage_points' || key === 'channel_points') && (draft.type === 'scan' || draft.type === 'unified_scan') ? 'md:col-span-2' : ''}">
 							<span class="label-text">
 								{field.title ?? key}{#if required}<span class="text-error"> *</span>{/if}
 							</span>
@@ -640,7 +646,7 @@
 								>
 									<option value="">None</option>
 									{#each digitizers as dig (dig.id)}
-										<option value={dig.id}>{dig.name ?? `Digitizer ${dig.id}`} (DT{dig.board_model})</option>
+										<option value={dig.id}>{dig.name ?? `Digitizer`} ({digitizerModelLabel(dig.board_model)}) id{dig.id}</option>
 									{/each}
 								</select>
 							{:else if isDetectorSingle(key)}
