@@ -54,7 +54,15 @@
 		{ label: 'V1190(...)', detail: 'TDC module', apply: 'V1190(name="", base_address=0x0)' },
 		{ label: 'V1290(...)', detail: 'TDC module', apply: 'V1290(name="", base_address=0x0)' },
 		{ label: 'ReadoutGroup(...)', detail: 'readout topology', apply: 'ReadoutGroup(name="", modules=[])' },
-		{ label: 'Digitizer(...)', detail: 'digitizer board', apply: 'Digitizer(name="", digitizer_id=0)' },
+		{ label: 'DigitizerDT5742(...)', detail: 'DT5742 digitizer', apply: 'DigitizerDT5742(name="", link=0)' },
+		{ label: 'DigitizerDT5743(...)', detail: 'DT5743 digitizer', apply: 'DigitizerDT5743(name="", link=0)' },
+		{ label: 'TR0 preset: ECL', detail: 'DT5742 fast trigger preset', apply: 'fast_trigger=True, fast_trigger_edge="falling", fast_trigger_threshold_mv=0, fast_trigger_offset_mv=-662' },
+		{ label: 'TR0 preset: NIM (0 to -800 mV)', detail: 'DT5742 fast trigger preset', apply: 'fast_trigger=True, fast_trigger_edge="falling", fast_trigger_threshold_mv=-400, fast_trigger_offset_mv=0' },
+		{ label: 'TR0 preset: Negative 0 to -400 mV', detail: 'DT5742 fast trigger preset', apply: 'fast_trigger=True, fast_trigger_edge="falling", fast_trigger_threshold_mv=-200, fast_trigger_offset_mv=0' },
+		{ label: 'TR0 preset: Negative 0 to -200 mV', detail: 'DT5742 fast trigger preset', apply: 'fast_trigger=True, fast_trigger_edge="falling", fast_trigger_threshold_mv=-100, fast_trigger_offset_mv=0' },
+		{ label: 'TR0 preset: Bipolar', detail: 'DT5742 fast trigger preset', apply: 'fast_trigger=True, fast_trigger_edge="rising", fast_trigger_threshold_mv=0, fast_trigger_offset_mv=0' },
+		{ label: 'TR0 preset: TTL / Positive >= 2 V', detail: 'DT5742 fast trigger preset', apply: 'fast_trigger=True, fast_trigger_edge="rising", fast_trigger_threshold_mv=0, fast_trigger_offset_mv=625' },
+		{ label: 'TR0 preset: Positive 0 to 2 V', detail: 'DT5742 fast trigger preset', apply: 'fast_trigger=True, fast_trigger_edge="rising", fast_trigger_threshold_mv=0, fast_trigger_offset_mv=276' },
 		{
 			label: 'ScalerReadout(...)',
 			detail: 'scaler readout',
@@ -72,13 +80,14 @@
 		V1290: 'V1290',
 		ReadoutGroup: 'ReadoutGroup',
 		ScalerReadout: 'ScalerReadout',
-		Digitizer: 'Digitizer'
+		DigitizerDT5742: 'DigitizerDT5742',
+		DigitizerDT5743: 'DigitizerDT5743'
 	};
 
 	const RETURN_TYPES: Record<string, string> = {
 		add_detector: 'DetectorRef',
 		add_vme_crate: 'V1718Crate',
-		add_digitizer: 'Digitizer',
+		add_digitizer: 'DigitizerDT5742',
 		add_readout_group: 'ReadoutGroup',
 		add_scaler_readout: 'ScalerReadout',
 		add_module: 'VMEBase',
@@ -89,7 +98,7 @@
 		Experiment: [
 			{ name: 'add_detector', detail: 'add a DetectorRef' },
 			{ name: 'add_vme_crate', detail: 'add a V1718Crate' },
-			{ name: 'add_digitizer', detail: 'add a Digitizer' },
+			{ name: 'add_digitizer', detail: 'add a DigitizerDT5742/DT5743' },
 			{ name: 'add_readout_group', detail: 'add a ReadoutGroup' },
 			{ name: 'add_scaler_readout', detail: 'add a ScalerReadout' }
 		],
@@ -105,7 +114,8 @@
 		resolution_ps: ['25', '100', '200', '800'].map((value) => ({ value, type: 'number' })),
 		dead_time_ns: ['5', '10', '30', '100'].map((value) => ({ value, type: 'number' })),
 		threshold_step: ['2', '16'].map((value) => ({ value, type: 'number' })),
-		link: Array.from({ length: 20 }, (_, i) => ({ value: String(i), type: 'number' as const }))
+		link: Array.from({ length: 20 }, (_, i) => ({ value: String(i), type: 'number' as const })),
+		fast_trigger_edge: ['rising', 'falling'].map((value) => ({ value, type: 'str' as const }))
 	};
 
 	interface Param {
@@ -218,7 +228,7 @@
 			P('name', 'str', 'crate name (default Crate_{link})')
 		],
 		ReadoutGroup: [
-			P('modules', 'List[VMEBase | Digitizer]', 'modules in this group'),
+			P('modules', 'List[VMEBase | DigitizerDT5742 | DigitizerDT5743]', 'modules in this group'),
 			P('trigger_source', 'DetectorRef', 'optional detector trigger source'),
 			P('use_blt', 'bool', 'use block transfer', 'True'),
 			P('max_events', 'int', 'max events before stopping')
@@ -228,17 +238,20 @@
 			P('interval_seconds', 'float', 'readout interval', '10.0'),
 			P('channels', 'List[int]', 'channel indices (default all)')
 		],
-		Digitizer: [
+		DigitizerDT5742: [
 			P('name', 'str', 'digitizer name'),
-			P('digitizer_id', 'int', 'database ID of the digitizer'),
-			P('trigger_mode', 'str', 'random, external, etc.', '"random"'),
-			P('trigger_frequency_hz', 'float', 'trigger frequency', '1000.0'),
-			P('sampling_frequency_hz', 'float', 'sampling frequency', '1e9'),
-			P('n_triggers', 'int', 'number of triggers', '1000'),
-			P('record_length', 'int', 'record length in samples', '1024'),
-			P('post_trigger', 'int', 'post-trigger size (%)', '0'),
-			P('dc_offset', 'int', 'DC offset (DAC value)'),
-			P('channels', 'List[int]', 'enabled channel indices')
+			P('link', 'int', 'digitizer link number 0-19', '0'),
+			P('fast_trigger', 'bool', 'enable TR0 fast trigger (external task trigger)', 'False'),
+			P('fast_trigger_edge', 'str', 'TR0 edge: rising or falling', '"rising"'),
+			P('fast_trigger_threshold_mv', 'float', 'TR0 threshold in mV at connector', '0.0'),
+			P('fast_trigger_offset_mv', 'float', 'TR0 DC offset in mV at connector', '0.0'),
+			P('fast_trigger_digitizing', 'bool', 'digitize the TR0 signal', 'False'),
+			P('channels', 'List[int]', 'enabled channel indices (default all)')
+		],
+		DigitizerDT5743: [
+			P('name', 'str', 'digitizer name'),
+			P('link', 'int', 'digitizer link number 0-19', '0'),
+			P('channels', 'List[int]', 'enabled channel indices (default all)')
 		]
 	};
 

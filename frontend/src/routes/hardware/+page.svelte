@@ -130,6 +130,7 @@
     id: number;
     name: string;
     board_model: number;
+    link: number;
     connection_type: number;
     arg: string;
     conet_node: number;
@@ -165,6 +166,7 @@
   let newDigitizer = $state({
     name: '',
     board_model: 18,
+    link: 0,
     connection_type: 0,
     arg: '0',
     conet_node: 0,
@@ -176,6 +178,7 @@
     id: 0,
     name: '',
     board_model: 18,
+    link: 0,
     connection_type: 0,
     arg: '0',
     conet_node: 0,
@@ -196,7 +199,7 @@
 
   function resetDigitizerForm() {
     newDigitizer = {
-      name: '', board_model: 18, connection_type: 0, arg: '0',
+      name: '', board_model: 18, link: 0, connection_type: 0, arg: '0',
       conet_node: 0, vme_base_address: 0, comment: '',
     };
   }
@@ -512,6 +515,7 @@
             <th>ID</th>
             <th>Name</th>
             <th>Board Model</th>
+            <th>Link</th>
             <th>Connection Type</th>
             <th>Argument</th>
             <th>Conet Node</th>
@@ -526,6 +530,7 @@
               <td>{d.id}</td>
               <td>{d.name}</td>
               <td>{typeLabel(d.board_model, boardModels)}</td>
+              <td>{d.link}</td>
               <td>{typeLabel(d.connection_type, digitizerConnTypes)}</td>
               <td class="max-w-40 truncate">{d.arg}</td>
               <td>{d.conet_node}</td>
@@ -759,6 +764,10 @@
             </select>
           </label>
           <label class="form-control flex flex-col">
+            <span class="label-text">Link</span>
+            <input type="number" class="input input-bordered" bind:value={newDigitizer.link} />
+          </label>
+          <label class="form-control flex flex-col">
             <span class="label-text">Connection Type</span>
             <select class="select select-bordered" bind:value={newDigitizer.connection_type}>
               {#each digitizerConnTypes as ct}
@@ -820,6 +829,10 @@
                 <option value={bm.value}>{bm.label} ({bm.value})</option>
               {/each}
             </select>
+          </label>
+          <label class="form-control flex flex-col">
+            <span class="label-text">Link</span>
+            <input type="number" class="input input-bordered" bind:value={editDigitizer.link} />
           </label>
           <label class="form-control flex flex-col">
             <span class="label-text">Connection Type</span>
