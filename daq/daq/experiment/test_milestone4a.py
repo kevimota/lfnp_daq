@@ -796,8 +796,8 @@ def test_init_digitizers_resolves_by_link_and_validates_model(monkeypatch):
     from .tasks.hardware_init import init_digitizers
 
     row = SimpleNamespace(
-        id=9, name="dig", board_model=27, link=4, connection_type=0,
-        arg="0", conet_node=0, vme_base_address=0, comment="",
+        id=9, name="dig", board_model=27, connection_type=0,
+        arg="4", conet_node=0, vme_base_address=0, comment="",
     )
 
     class _Result:

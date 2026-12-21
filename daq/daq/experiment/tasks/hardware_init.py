@@ -97,8 +97,9 @@ async def init_correction_channels(experiment) -> list:
 async def init_digitizers(experiment) -> dict:
     """Initialise digitizer scanners from the experiment definition.
 
-    Digitizers are identified by link number; the DSL class must match the
-    board_model of the database row with that link.
+    Digitizers are identified by link number, which is stored in the
+    database row's ``arg`` column; the DSL class must match the row's
+    board_model.
     """
     from ...hardware.digitizer_reader import DigitizerScanner
     from ...core.db import get_session, CaenDigitizer
@@ -108,10 +109,15 @@ async def init_digitizers(experiment) -> dict:
     with get_session() as session:
         for digitizer_def in experiment.digitizers:
             dig = session.exec(
-                select(CaenDigitizer).where(CaenDigitizer.link == digitizer_def.link)
+                select(CaenDigitizer).where(
+                    CaenDigitizer.arg == str(digitizer_def.link)
+                )
             ).first()
             if not dig:
-                raise ValueError(f"No digitizer with link {digitizer_def.link} in database")
+                raise ValueError(
+                    f"No digitizer with link {digitizer_def.link} "
+                    f"(arg '{digitizer_def.link}') in database"
+                )
             expected = getattr(digitizer_def, "BOARD_MODEL", None)
             if expected is not None and dig.board_model != expected:
                 raise ValueError(
