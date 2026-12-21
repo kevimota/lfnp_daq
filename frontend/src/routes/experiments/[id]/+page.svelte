@@ -1055,10 +1055,12 @@ exp = Experiment(name="${name}", description="")
 											<p class="text-sm opacity-60">None</p>
 										{/each}
 										<h4 class="mb-1 mt-2 text-sm font-semibold">Digitizers</h4>
-										{#each ex.digitizers ?? [] as dig (dig.name ?? dig.digitizer_id)}
+										{#each ex.digitizers ?? [] as dig (dig.name ?? dig.link)}
 											<p class="text-sm">
-												#{dig.digitizer_id} {dig.name ?? ''} · {dig.trigger_mode ?? '?'}
-												· {(dig.channels ?? []).length} channels
+												{dig.name ?? ''} ({dig.type === 'DigitizerDT5743' ? 'DT5743' : 'DT5742'}) link {dig.link}
+												· {dig.channels?.length ? `${dig.channels.length} channels` : 'all channels'}
+												{#if dig.sampling_frequency_ghz}· {dig.sampling_frequency_ghz} GHz{/if}
+												{#if dig.fast_trigger}· fast trigger ({dig.fast_trigger_edge}, {dig.fast_trigger_threshold_mv} mV){/if}
 											</p>
 										{:else}
 											<p class="text-sm opacity-60">None</p>
