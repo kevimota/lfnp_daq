@@ -292,3 +292,45 @@ def test_workflow_run_files_and_status_scaling(monkeypatch):
     files = client.get(f"/experiments/{exp_id}/workflow-runs/{runs[0].id}/files")
     assert files.status_code == 200, files.text
     assert ("GET", f"/workflow-runs/{runs[0].id}/files", None) in calls
+
+
+def test_json_diff_reports_only_changed_leaves():
+    from app.routes.experiments import _json_diff
+
+    before = {
+        "detectors": [
+            {"name": "A", "working_values": {"ch1": 500.0}},
+            {"name": "B", "working_values": {"ch1": 100.0}},
+        ],
+        "vme_crates": [],
+        "removed": {"nested": 7},
+    }
+    after = {
+        "detectors": [
+            {"name": "A", "working_values": {"ch1": 500.0}},
+            {"name": "B", "working_values": {"ch1": 120.0}},
+        ],
+        "vme_crates": [],
+        "digitizers": [{"name": "d1", "digitizer_id": 9}],
+    }
+
+    changes = _json_diff(before, after)
+    by_path = {c["path"]: c for c in changes}
+
+    assert by_path["detectors[1].working_values.ch1"] == {
+        "path": "detectors[1].working_values.ch1",
+        "before": 100.0,
+        "after": 120.0,
+    }
+    # Added subtrees are expanded leaf by leaf, not dumped as one blob.
+    assert by_path["digitizers[0].name"]["before"] is None
+    assert by_path["digitizers[0].name"]["after"] == "d1"
+    assert by_path["digitizers[0].digitizer_id"]["after"] == 9
+    # Unchanged detector A produces nothing.
+    assert not any(c["path"].startswith("detectors[0]") for c in changes)
+    assert not any(c["path"] == "vme_crates" for c in changes)
+    assert by_path["removed.nested"] == {
+        "path": "removed.nested",
+        "before": 7,
+        "after": None,
+    }

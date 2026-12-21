@@ -111,17 +111,42 @@ def _json_diff(before: Any, after: Any, path: str = "") -> list[dict]:
         for key in sorted(set(before) | set(after)):
             sub = f"{path}.{key}" if path else str(key)
             if key not in before:
-                changes.append({"path": sub, "before": None, "after": after[key]})
+                changes.extend(_json_leaves(after[key], sub, after=None))
             elif key not in after:
-                changes.append({"path": sub, "before": before[key], "after": None})
+                changes.extend(_json_leaves(before[key], sub, after=None, removed=True))
             else:
                 changes.extend(_json_diff(before[key], after[key], sub))
     elif isinstance(before, list) and isinstance(after, list):
         if before != after:
-            changes.append({"path": path or "$", "before": before, "after": after})
+            if len(before) == len(after):
+                for idx, (old, new) in enumerate(zip(before, after)):
+                    changes.extend(_json_diff(old, new, f"{path}[{idx}]"))
+            else:
+                changes.append({"path": path or "$", "before": before, "after": after})
     elif before != after:
         changes.append({"path": path or "$", "before": before, "after": after})
     return changes
+
+
+def _json_leaves(value: Any, path: str, after: Any, removed: bool = False) -> list[dict]:
+    """Expand an added/removed subtree into one entry per leaf."""
+    if isinstance(value, dict) and value:
+        changes: list[dict] = []
+        for key in sorted(value):
+            changes.extend(
+                _json_leaves(value[key], f"{path}.{key}", after=None, removed=removed)
+            )
+        return changes
+    if isinstance(value, list) and value:
+        changes = []
+        for idx, item in enumerate(value):
+            changes.extend(
+                _json_leaves(item, f"{path}[{idx}]", after=None, removed=removed)
+            )
+        return changes
+    if removed:
+        return [{"path": path, "before": value, "after": None}]
+    return [{"path": path, "before": None, "after": value}]
 
 
 def _validate_tasks(tasks: Any) -> None:
