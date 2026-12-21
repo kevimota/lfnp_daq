@@ -10,6 +10,8 @@
 		type CompletionContext,
 		type CompletionResult
 	} from '@codemirror/autocomplete';
+	import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+	import { tags } from '@lezer/highlight';
 
 	interface DetectorChannel {
 		label?: string;
@@ -271,6 +273,33 @@
 		]
 	};
 
+	// Dark-theme syntax colors. The default highlight style renders
+	// True/False/None (tags.bool/atom) as dark blue (#219), unreadable here.
+	// Colors come from the app theme variables so the editor matches it.
+	const editorHighlight = HighlightStyle.define([
+		{ tag: tags.keyword, color: 'var(--color-primary)', fontWeight: 'bold' },
+		{ tag: [tags.atom, tags.bool], color: 'var(--color-primary)', fontWeight: 'bold' },
+		{ tag: [tags.literal, tags.inserted], color: 'var(--color-accent)' },
+		{ tag: [tags.string, tags.deleted], color: 'var(--color-accent)' },
+		{ tag: [tags.regexp, tags.escape, tags.special(tags.string)], color: 'var(--color-secondary)' },
+		{ tag: tags.number, color: 'var(--color-secondary)' },
+		{ tag: tags.definition(tags.variableName), color: 'var(--color-accent)' },
+		{ tag: tags.local(tags.variableName), color: 'var(--color-base-content)' },
+		{ tag: [tags.typeName, tags.namespace], color: 'var(--color-secondary)' },
+		{ tag: tags.className, color: 'var(--color-secondary)' },
+		{ tag: [tags.special(tags.variableName), tags.macroName], color: 'var(--color-secondary)' },
+		{ tag: tags.definition(tags.propertyName), color: 'var(--color-accent)' },
+		{ tag: tags.comment, color: 'color-mix(in srgb, var(--color-base-content) 50%, transparent)', fontStyle: 'italic' },
+		{ tag: tags.meta, color: 'color-mix(in srgb, var(--color-base-content) 50%, transparent)' },
+		{ tag: tags.link, textDecoration: 'underline' },
+		{ tag: tags.heading, textDecoration: 'underline', fontWeight: 'bold' },
+		{ tag: tags.emphasis, fontStyle: 'italic' },
+		{ tag: tags.strong, fontWeight: 'bold' },
+		{ tag: tags.strikethrough, textDecoration: 'line-through' },
+		{ tag: [tags.url, tags.contentSeparator, tags.labelName], color: 'var(--color-accent)' },
+		{ tag: tags.invalid, color: 'var(--color-error)' }
+	]);
+
 	const editorTheme = EditorView.theme(
 		{
 			'&': { color: 'var(--color-base-content)', backgroundColor: 'var(--color-base-100)' },
@@ -280,19 +309,23 @@
 				color: 'var(--color-base-content)',
 				borderRight: '1px solid var(--color-base-300)'
 			},
-			'.cm-activeLine': { backgroundColor: 'var(--color-base-200)' },
+			// Translucent so the selection layer painted underneath stays visible
+			// on the active (single) line.
+			'.cm-activeLine': {
+				backgroundColor: 'color-mix(in srgb, var(--color-base-200) 40%, transparent)'
+			},
 			'.cm-activeLineGutter': { backgroundColor: 'var(--color-base-300)' },
 			// CodeMirror's drawSelection uses higher-specificity base rules
 			// (&dark .cm-selectionBackground and the focused selectionLayer
 			// variant); match them exactly so ours win the cascade.
 			'& .cm-selectionBackground': {
-				backgroundColor: 'rgba(49, 103, 255, 0.4)'
+				backgroundColor: 'rgba(49, 103, 255, 0.4) !important'
 			},
 			'&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
-				backgroundColor: 'rgba(49, 103, 255, 0.4)'
+				backgroundColor: 'rgba(49, 103, 255, 0.4) !important'
 			},
 			'.cm-content ::selection': {
-				backgroundColor: 'rgba(49, 103, 255, 0.4)'
+				backgroundColor: 'rgba(49, 103, 255, 0.4) !important'
 			},
 			'& .cm-selectionMatch': {
 				backgroundColor: 'rgba(56, 189, 248, 0.2)'
@@ -1053,6 +1086,7 @@
 				extensions: [
 					basicSetup,
 					python(),
+					syntaxHighlighting(editorHighlight),
 					editorTheme,
 					autocompletion({ override: [completionSource] }),
 					keymap.of([]),
