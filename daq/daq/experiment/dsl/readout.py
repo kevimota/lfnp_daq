@@ -3,7 +3,7 @@
 from typing import Any, Dict, List, Optional, Union
 from .base import DSLBase
 from .vme import VMEBase
-from .digitizers import Digitizer
+from .digitizers import DigitizerDT5742, DigitizerDT5743
 from .detectors import DetectorRef
 
 
@@ -21,7 +21,7 @@ class ReadoutGroup(DSLBase):
 
     def __init__(
         self,
-        modules: List[Union[VMEBase, Digitizer]],
+        modules: List[Union[VMEBase, DigitizerDT5742, DigitizerDT5743]],
         trigger_source: Optional[DetectorRef] = None,
         use_blt: bool = True,
         max_events: Optional[int] = None,
@@ -68,8 +68,10 @@ class ReadoutGroup(DSLBase):
                 modules.append(V1190.from_dict(module_data))
             elif module_type == "V1290":
                 modules.append(V1290.from_dict(module_data))
-            elif module_type == "Digitizer":
-                modules.append(Digitizer.from_dict(module_data))
+            elif module_type == "DigitizerDT5742":
+                modules.append(DigitizerDT5742.from_dict(module_data))
+            elif module_type == "DigitizerDT5743":
+                modules.append(DigitizerDT5743.from_dict(module_data))
             else:
                 raise ValueError(f"Unknown module type: {module_type}")
 

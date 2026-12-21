@@ -9,7 +9,8 @@ from daq.experiment.dsl import (
     V965,
     V1190,
     V1290,
-    Digitizer,
+    DigitizerDT5742,
+    DigitizerDT5743,
     ReadoutGroup,
     ScalerReadout,
 )
@@ -124,24 +125,37 @@ def test_v1718_crate():
 
 
 def test_digitizer():
-    """Test Digitizer creation."""
-    digi = Digitizer(
+    """Test DT5742/DT5743 digitizer classes, link validation and fast trigger."""
+    import pytest
+
+    digi = DigitizerDT5742(
         name="TestDigitizer",
-        digitizer_id=1,
-        trigger_mode="random",
-        trigger_frequency_hz=1000.0,
-        n_triggers=1000,
+        link=2,
+        fast_trigger=True,
+        fast_trigger_edge="falling",
+        fast_trigger_threshold_mv=-400.0,
     )
     assert digi.name == "TestDigitizer"
-    assert digi.digitizer_id == 1
-    assert digi.n_triggers == 1000
+    assert digi.link == 2
+    assert digi.fast_trigger is True
+    assert digi.BOARD_MODEL == 18
 
-    # Test serialization
     d = digi.to_dict()
-    assert d["type"] == "Digitizer"
-    digi2 = Digitizer.from_dict(d)
+    assert d["type"] == "DigitizerDT5742"
+    digi2 = DigitizerDT5742.from_dict(d)
     assert digi2.name == digi.name
-    assert digi2.digitizer_id == digi.digitizer_id
+    assert digi2.link == digi.link
+
+    digi3 = DigitizerDT5743(name="Other", link=5)
+    assert digi3.BOARD_MODEL == 27
+    assert DigitizerDT5743.from_dict(digi3.to_dict()).link == 5
+
+    with pytest.raises(ValueError, match="link"):
+        DigitizerDT5743(name="Bad", link=20)
+    with pytest.raises(ValueError, match="fast_trigger_edge"):
+        DigitizerDT5742(name="Bad", link=0, fast_trigger_edge="sideways")
+    with pytest.raises(TypeError):
+        DigitizerDT5743(name="Bad", link=0, fast_trigger=True)
 
 
 def test_readout_group():

@@ -23,7 +23,7 @@ Example usage:
 from .experiment import Experiment
 from .detectors import DetectorRef, EnvCorrection
 from .vme import V1718Crate, V965, V1190, V1290
-from .digitizers import Digitizer
+from .digitizers import DigitizerDT5742, DigitizerDT5743
 from .readout import ReadoutGroup, ScalerReadout
 
 __all__ = [
@@ -34,7 +34,8 @@ __all__ = [
     "V965",
     "V1190",
     "V1290",
-    "Digitizer",
+    "DigitizerDT5742",
+    "DigitizerDT5743",
     "ReadoutGroup",
     "ScalerReadout",
 ]

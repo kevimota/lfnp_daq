@@ -1,84 +1,104 @@
-"""Digitizer definitions for the DSL."""
+"""Digitizer definitions for the DSL: one class per board family."""
 
-from typing import Any, Dict, List, Optional
+import math
+from typing import List, Optional
+
 from .base import DSLBase
 
+DT5742_BOARD_MODEL = 18
+DT5743_BOARD_MODEL = 27
 
-class Digitizer(DSLBase):
-    """CAEN digitizer (DT5742/DT5743).
 
-    Represents a CAEN digitizer board. Currently supports DT5742 (16 channels)
-    and DT5743 (8 channels).
-    """
+def _validate_link(link: int) -> int:
+    if isinstance(link, bool) or not isinstance(link, int):
+        raise ValueError("Digitizer link must be an integer")
+    if not 0 <= link <= 19:
+        raise ValueError(f"Digitizer link must be in range [0, 19], got {link}")
+    return link
+
+
+class _DigitizerBase(DSLBase):
+    BOARD_MODEL: int = 0
+
+    def __init__(self, name: str, link: int, channels: Optional[List[int]] = None):
+        self.name = name
+        self.link = _validate_link(link)
+        self.channels = list(channels or [])
+
+    def _base_dict(self) -> dict:
+        return {
+            "type": type(self).__name__,
+            "name": self.name,
+            "link": self.link,
+            "channels": self.channels,
+        }
+
+
+class DigitizerDT5742(_DigitizerBase):
+    """CAEN DT5742 digitizer (board_model 18, 16 channels, TR0 fast trigger)."""
+
+    BOARD_MODEL = DT5742_BOARD_MODEL
 
     def __init__(
         self,
         name: str,
-        digitizer_id: int,
-        trigger_mode: str = "random",
-        trigger_frequency_hz: float = 1000.0,
-        sampling_frequency_hz: float = 1e9,
-        n_triggers: int = 1000,
-        record_length: int = 1024,
-        post_trigger: int = 0,
-        dc_offset: Optional[int] = None,
+        link: int,
+        fast_trigger: bool = False,
+        fast_trigger_edge: str = "rising",
+        fast_trigger_threshold_mv: float = 0.0,
+        fast_trigger_offset_mv: float = 0.0,
+        fast_trigger_digitizing: bool = False,
         channels: Optional[List[int]] = None,
     ):
-        """Initialize digitizer.
+        super().__init__(name, link, channels)
+        if fast_trigger_edge not in ("rising", "falling"):
+            raise ValueError(
+                f"fast_trigger_edge must be 'rising' or 'falling', got {fast_trigger_edge!r}"
+            )
+        for label, value in (
+            ("fast_trigger_threshold_mv", fast_trigger_threshold_mv),
+            ("fast_trigger_offset_mv", fast_trigger_offset_mv),
+        ):
+            if isinstance(value, bool) or not math.isfinite(float(value)):
+                raise ValueError(f"{label} must be a finite number")
+        self.fast_trigger = bool(fast_trigger)
+        self.fast_trigger_edge = fast_trigger_edge
+        self.fast_trigger_threshold_mv = float(fast_trigger_threshold_mv)
+        self.fast_trigger_offset_mv = float(fast_trigger_offset_mv)
+        self.fast_trigger_digitizing = bool(fast_trigger_digitizing)
 
-        Args:
-            name: Digitizer name/identifier.
-            digitizer_id: Database ID of the digitizer.
-            trigger_mode: Trigger mode ("random", "external", etc.).
-            trigger_frequency_hz: Trigger frequency in Hz.
-            sampling_frequency_hz: Sampling frequency in Hz.
-            n_triggers: Number of triggers to collect.
-            record_length: Record length in samples.
-            post_trigger: Post-trigger size (%).
-            dc_offset: DC offset (DAC value).
-            channels: List of enabled channel indices.
-        """
-        self.name = name
-        self.digitizer_id = digitizer_id
-        self.trigger_mode = trigger_mode
-        self.trigger_frequency_hz = trigger_frequency_hz
-        self.sampling_frequency_hz = sampling_frequency_hz
-        self.n_triggers = n_triggers
-        self.record_length = record_length
-        self.post_trigger = post_trigger
-        self.dc_offset = dc_offset
-        self.channels = channels or []
-
-    def to_dict(self) -> Dict[str, Any]:
-        """Convert to dictionary."""
-        result = {
-            "type": "Digitizer",
-            "name": self.name,
-            "digitizer_id": self.digitizer_id,
-            "trigger_mode": self.trigger_mode,
-            "trigger_frequency_hz": self.trigger_frequency_hz,
-            "sampling_frequency_hz": self.sampling_frequency_hz,
-            "n_triggers": self.n_triggers,
-            "record_length": self.record_length,
-            "post_trigger": self.post_trigger,
-            "channels": self.channels,
+    def to_dict(self) -> dict:
+        return {
+            **self._base_dict(),
+            "fast_trigger": self.fast_trigger,
+            "fast_trigger_edge": self.fast_trigger_edge,
+            "fast_trigger_threshold_mv": self.fast_trigger_threshold_mv,
+            "fast_trigger_offset_mv": self.fast_trigger_offset_mv,
+            "fast_trigger_digitizing": self.fast_trigger_digitizing,
         }
-        if self.dc_offset is not None:
-            result["dc_offset"] = self.dc_offset
-        return result
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "Digitizer":
-        """Create from dictionary."""
+    def from_dict(cls, data: dict) -> "DigitizerDT5742":
         return cls(
             name=data["name"],
-            digitizer_id=data["digitizer_id"],
-            trigger_mode=data.get("trigger_mode", "random"),
-            trigger_frequency_hz=data.get("trigger_frequency_hz", 1000.0),
-            sampling_frequency_hz=data.get("sampling_frequency_hz", 1e9),
-            n_triggers=data.get("n_triggers", 1000),
-            record_length=data.get("record_length", 1024),
-            post_trigger=data.get("post_trigger", 50),
-            dc_offset=data.get("dc_offset"),
-            channels=data.get("channels", []),
+            link=data["link"],
+            fast_trigger=data.get("fast_trigger", False),
+            fast_trigger_edge=data.get("fast_trigger_edge", "rising"),
+            fast_trigger_threshold_mv=data.get("fast_trigger_threshold_mv", 0.0),
+            fast_trigger_offset_mv=data.get("fast_trigger_offset_mv", 0.0),
+            fast_trigger_digitizing=data.get("fast_trigger_digitizing", False),
+            channels=data.get("channels"),
         )
+
+
+class DigitizerDT5743(_DigitizerBase):
+    """CAEN DT5743 digitizer (board_model 27, 8 channels, no fast trigger)."""
+
+    BOARD_MODEL = DT5743_BOARD_MODEL
+
+    def to_dict(self) -> dict:
+        return self._base_dict()
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "DigitizerDT5743":
+        return cls(name=data["name"], link=data["link"], channels=data.get("channels"))

@@ -45,6 +45,7 @@ class CaenDigitizer(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str
     board_model: int
+    link: int = Field(default=0)
     connection_type: int
     arg: str
     conet_node: int = Field(default=0)

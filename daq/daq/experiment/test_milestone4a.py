@@ -787,3 +787,93 @@ async def test_stable_run_external_without_modules_records_no_events():
         await asyncio.wait_for(scanner.run(), timeout=10)
         assert scanner.manifest.data["total_events"] == 0
         assert scanner.manifest.data["total_hv_samples"] >= 1
+
+
+def test_init_digitizers_resolves_by_link_and_validates_model(monkeypatch):
+    from types import SimpleNamespace
+
+    from .dsl import DigitizerDT5742, DigitizerDT5743
+    from .tasks.hardware_init import init_digitizers
+
+    row = SimpleNamespace(
+        id=9, name="dig", board_model=27, link=4, connection_type=0,
+        arg="0", conet_node=0, vme_base_address=0, comment="",
+    )
+
+    class _Result:
+        def first(self):
+            return row
+
+    class _Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def exec(self, statement):
+            return _Result()
+
+    monkeypatch.setattr("daq.core.db.get_session", lambda: _Session())
+
+    class _Exp:
+        digitizers = [DigitizerDT5743(name="d", link=4)]
+
+    result = asyncio.run(init_digitizers(_Exp()))
+    assert list(result) == [4]
+
+    class _BadExp:
+        digitizers = [DigitizerDT5742(name="d", link=4)]
+
+    with pytest.raises(ValueError, match="board_model 18"):
+        asyncio.run(init_digitizers(_BadExp()))
+
+
+@pytest.mark.asyncio
+async def test_scanner_maps_external_fast_trigger_config():
+    from .dsl import DigitizerDT5742
+
+    class _FakeDig:
+        def __init__(self):
+            self.write_root = True
+            self.cfg = None
+
+        async def open(self):
+            pass
+
+        async def configure(self, cfg):
+            self.cfg = cfg
+
+    fake = _FakeDig()
+    experiment = Experiment(name="FastTrig")
+    experiment.add_digitizer(
+        DigitizerDT5742(
+            name="dt",
+            link=3,
+            fast_trigger=True,
+            fast_trigger_edge="falling",
+            fast_trigger_threshold_mv=-400.0,
+            fast_trigger_offset_mv=0.0,
+            fast_trigger_digitizing=True,
+        )
+    )
+    scanner = ExperimentScanner(
+        experiment=experiment,
+        ps_interfaces={},
+        vme_modules={},
+        digitizers={3: fake},
+        output_dir=Path(tempfile.mkdtemp()),
+        trigger_mode="external",
+        triggers_per_point=7,
+        hv_channels=[],
+        env_correction_mode="off",
+    )
+
+    await scanner._configure_digitizers()
+
+    assert fake.cfg["trigger_mode"] == "fast"
+    assert fake.cfg["number_of_triggers"] == 7
+    assert fake.cfg["fast_trigger_thresholds"] == [0x51C6, 0x51C6]
+    assert fake.cfg["fast_trigger_dc_offsets"] == [0x8000, 0x8000]
+    assert fake.cfg["fast_trigger_edge"] == "falling"
+    assert fake.cfg["fast_trigger_digitizing"] is True

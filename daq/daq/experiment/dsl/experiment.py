@@ -4,7 +4,7 @@ from typing import Any, Dict, List, Optional
 from .base import DSLBase
 from .detectors import DetectorRef
 from .vme import V1718Crate
-from .digitizers import Digitizer
+from .digitizers import DigitizerDT5742, DigitizerDT5743
 from .readout import ReadoutGroup, ScalerReadout
 
 
@@ -32,7 +32,7 @@ class Experiment(DSLBase):
         self.description = description
         self.detectors: List[DetectorRef] = []
         self.vme_crates: List[V1718Crate] = []
-        self.digitizers: List[Digitizer] = []
+        self.digitizers: List = []
         self.readout_groups: List[ReadoutGroup] = []
         self.scaler_readouts: List[ScalerReadout] = []
 
@@ -60,7 +60,7 @@ class Experiment(DSLBase):
         self.vme_crates.append(crate)
         return crate
 
-    def add_digitizer(self, digitizer: Digitizer) -> Digitizer:
+    def add_digitizer(self, digitizer) :
         """Add a standalone digitizer to the experiment.
 
         Use this for digitizers not associated with a VME crate.
@@ -131,7 +131,13 @@ class Experiment(DSLBase):
             exp.vme_crates.append(V1718Crate.from_dict(crate_data))
 
         for digi_data in data.get("digitizers", []):
-            exp.digitizers.append(Digitizer.from_dict(digi_data))
+            digi_type = digi_data.get("type")
+            if digi_type == "DigitizerDT5742":
+                exp.digitizers.append(DigitizerDT5742.from_dict(digi_data))
+            elif digi_type == "DigitizerDT5743":
+                exp.digitizers.append(DigitizerDT5743.from_dict(digi_data))
+            else:
+                raise ValueError(f"Unknown digitizer type: {digi_type}")
 
         for group_data in data.get("readout_groups", []):
             exp.readout_groups.append(ReadoutGroup.from_dict(group_data))
@@ -163,10 +169,10 @@ class Experiment(DSLBase):
                     errors.append(f"Duplicate VME address: link={crate.link}, addr=0x{module.base_address:08X}")
                 addresses.append(addr)
 
-        # Check for duplicate digitizer IDs
-        digitizer_ids = [d.digitizer_id for d in self.digitizers]
-        if len(digitizer_ids) != len(set(digitizer_ids)):
-            errors.append("Duplicate digitizer IDs found")
+        # Check for duplicate digitizer links
+        digitizer_links = [d.link for d in self.digitizers]
+        if len(digitizer_links) != len(set(digitizer_links)):
+            errors.append("Duplicate digitizer links found")
 
         # Check readout groups reference valid modules
         all_modules = []

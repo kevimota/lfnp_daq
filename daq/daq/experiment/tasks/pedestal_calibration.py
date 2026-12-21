@@ -217,10 +217,10 @@ class PedestalCalibrationTask(Task):
             for module in getattr(group, "modules", []):
                 if hasattr(module, "base_address"):
                     name_by_addr[int(module.base_address)] = str(module.name)
-                if hasattr(module, "digitizer_id"):
-                    dig_names[int(module.digitizer_id)] = str(getattr(module, "name", ""))
+                if hasattr(module, "link") and hasattr(module, "BOARD_MODEL"):
+                    dig_names[int(module.link)] = str(getattr(module, "name", ""))
         for dig in getattr(experiment, "digitizers", []):
-            dig_names[int(dig.digitizer_id)] = str(getattr(dig, "name", ""))
+            dig_names[int(dig.link)] = str(getattr(dig, "name", ""))
         filtered_vme = {
             key: mod for key, mod in vme_modules.items()
             if name_by_addr.get(int(key[1] if isinstance(key, tuple) else key), "") in wanted

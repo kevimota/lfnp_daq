@@ -47,6 +47,16 @@ def _next_slot(scheduled: float, period: float, now: float) -> float:
     return scheduled + missed * period
 
 
+def _tr0_threshold_mv_to_code(mv: float) -> int:
+    # DT5742 manual 9.8.3: 0x6666 == 0 mV, 13.2 counts per mV at the connector.
+    return max(0, min(0xFFFF, round(0x6666 + float(mv) * 13.2)))
+
+
+def _tr0_dc_offset_mv_to_code(mv: float) -> int:
+    # 0x8000 == 0 mV, +/-2000 mV at the connector (offset DAC after /2 attenuator).
+    return max(0, min(0xFFFF, round(0x8000 + (float(mv) / 2000.0) * 0x8000)))
+
+
 class HVTripError(RuntimeError):
     """Raised when an HV channel reports a trip/fault condition."""
 
@@ -1247,13 +1257,28 @@ class ExperimentScanner:
         configs = {}
         for digitizer_def in getattr(self.experiment, "digitizers", []):
             cfg = digitizer_def.to_dict()
-            cfg.setdefault(
-                "number_of_triggers",
-                getattr(digitizer_def, "n_triggers", self.triggers_per_point),
-            )
-            if "post_trigger" in cfg:
-                cfg.setdefault("post_trigger_size", cfg["post_trigger"])
-            configs[digitizer_def.digitizer_id] = cfg
+            cfg["number_of_triggers"] = self.triggers_per_point
+            if self.trigger_mode == "software":
+                cfg["trigger_mode"] = "random"
+            elif getattr(digitizer_def, "fast_trigger", False):
+                # Task-level external trigger maps to the DT5742 TR0 fast
+                # trigger with the definition's comparator settings.
+                cfg["trigger_mode"] = "fast"
+                threshold_code = _tr0_threshold_mv_to_code(
+                    digitizer_def.fast_trigger_threshold_mv
+                )
+                offset_code = _tr0_dc_offset_mv_to_code(
+                    digitizer_def.fast_trigger_offset_mv
+                )
+                cfg["fast_trigger_thresholds"] = [threshold_code, threshold_code]
+                cfg["fast_trigger_dc_offsets"] = [offset_code, offset_code]
+                cfg["fast_trigger_edge"] = digitizer_def.fast_trigger_edge
+                cfg["fast_trigger_digitizing"] = (
+                    digitizer_def.fast_trigger_digitizing
+                )
+            else:
+                cfg["trigger_mode"] = "external"
+            configs[digitizer_def.link] = cfg
         self._digitizer_configs = configs
 
         self._opened_digitizers = []
