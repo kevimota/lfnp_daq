@@ -47,7 +47,6 @@ class CaenDigitizer(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str
     board_model: int
-    link: int = Field(default=0)
     connection_type: int
     arg: str
     conet_node: int = Field(default=0)
@@ -58,7 +57,6 @@ class CaenDigitizer(SQLModel, table=True):
 class CaenDigitizerCreate(SQLModel):
     name: str
     board_model: int
-    link: int = Field(default=0)
     connection_type: int
     arg: str
     conet_node: int = 0
@@ -69,7 +67,6 @@ class CaenDigitizerCreate(SQLModel):
 class CaenDigitizerUpdate(SQLModel):
     name: str | None = None
     board_model: int | None = None
-    link: int | None = None
     connection_type: int | None = None
     arg: str | None = None
     conet_node: int | None = None
@@ -81,7 +78,6 @@ class CaenDigitizerResponse(SQLModel):
     id: int
     name: str
     board_model: int
-    link: int = Field(default=0)
     connection_type: int
     arg: str
     conet_node: int
@@ -112,7 +108,6 @@ class CaenVMEBridgeCreate(SQLModel):
 
 class CaenVMEBridgeUpdate(SQLModel):
     name: str | None = None
-    link: int | None = None
     comment: str | None = None
 
 
