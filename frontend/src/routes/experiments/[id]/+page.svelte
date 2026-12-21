@@ -382,9 +382,24 @@ exp = Experiment(name="${name}", description="")
 		}
 	}
 
-	function previewValue(value: unknown): string {
+	function prettyValue(value: unknown): string {
 		if (value === null || value === undefined) return '∅';
+		if (typeof value === 'object') return JSON.stringify(value, null, 2);
 		return JSON.stringify(value) ?? String(value);
+	}
+
+	function detectorSummary(det: any): string {
+		return Object.entries(det.working_values ?? {})
+			.map(([label, value]) => `${label}=${value} V`)
+			.join(', ');
+	}
+
+	function moduleLabel(module: any): string {
+		const base =
+			typeof module.base_address === 'number'
+				? ` @0x${module.base_address.toString(16)}`
+				: '';
+		return `${module.type ?? 'module'} ${module.name ?? ''}${base}`.trim();
 	}
 
 	async function runPreview() {
@@ -1020,16 +1035,80 @@ exp = Experiment(name="${name}", description="")
 						<div class="card-body">
 							<h3 class="font-semibold">Plan preview {preview.changed ? '(changed vs active)' : '(no changes)'}</h3>
 							{#if preview.experiment}
-								<p class="text-sm">Detectors: {(preview.experiment.detectors ?? []).map((d: any) => d.name).join(', ') || '—'}</p>
-								<p class="text-sm">VME crates: {preview.experiment.vme_crates?.length ?? 0} · Digitizers: {preview.experiment.digitizers?.length ?? 0} · Readout groups: {preview.experiment.readout_groups?.length ?? 0}</p>
+								{@const ex = preview.experiment}
+								<div class="grid gap-3 md:grid-cols-2">
+									<div>
+										<h4 class="mb-1 text-sm font-semibold">Detectors</h4>
+										{#each ex.detectors ?? [] as det (det.name)}
+											<div class="mb-1 rounded bg-base-100 p-2 text-sm">
+												<p class="font-medium">{det.name}</p>
+												{#if detectorSummary(det)}<p class="opacity-70">working: {detectorSummary(det)}</p>{/if}
+												{#if det.correction}
+													<p class="opacity-70">
+														{det.correction.sensor} · {det.correction.formula}
+														· every {det.correction.interval_seconds}s
+														· max age {det.correction.max_sensor_age_seconds}s
+													</p>
+												{/if}
+											</div>
+										{:else}
+											<p class="text-sm opacity-60">None</p>
+										{/each}
+										<h4 class="mb-1 mt-2 text-sm font-semibold">Digitizers</h4>
+										{#each ex.digitizers ?? [] as dig (dig.name ?? dig.digitizer_id)}
+											<p class="text-sm">
+												#{dig.digitizer_id} {dig.name ?? ''} · {dig.trigger_mode ?? '?'}
+												· {(dig.channels ?? []).length} channels
+											</p>
+										{:else}
+											<p class="text-sm opacity-60">None</p>
+										{/each}
+									</div>
+									<div>
+										<h4 class="mb-1 text-sm font-semibold">VME crates</h4>
+										{#each ex.vme_crates ?? [] as crate (crate.link)}
+											<p class="text-sm">link {crate.link}:</p>
+											<ul class="ml-4 list-disc text-sm opacity-70">
+												{#each crate.modules ?? [] as module (module.name)}
+													<li>{moduleLabel(module)}</li>
+												{:else}
+													<li>no modules</li>
+												{/each}
+											</ul>
+										{:else}
+											<p class="text-sm opacity-60">None</p>
+										{/each}
+										<h4 class="mb-1 mt-2 text-sm font-semibold">Readout groups</h4>
+										{#each ex.readout_groups ?? [] as group, i (i)}
+											<p class="text-sm">
+												{group.use_blt ? 'BLT' : 'D32'}
+												· {(group.modules ?? []).map(moduleLabel).join(', ') || 'no modules'}
+												{#if group.trigger_source}· trigger {group.trigger_source.name}{/if}
+												{#if group.max_events}· max {group.max_events} events{/if}
+											</p>
+										{:else}
+											<p class="text-sm opacity-60">None</p>
+										{/each}
+									</div>
+								</div>
 							{/if}
 							{#if preview.diff?.length}
-								<div class="mt-2 space-y-1 font-mono text-xs">
-									{#each preview.diff as change}
-										<p class="whitespace-pre-wrap break-all"><span class="opacity-60">{change.path}</span>: {previewValue(change.before)} → {previewValue(change.after)}</p>
+								<div class="mt-2 flex flex-col gap-2">
+									{#each preview.diff as change, i (i)}
+										<div class="rounded bg-base-100 p-2">
+											<p class="mb-1 font-mono text-xs font-semibold">{change.path}</p>
+											<div class="grid gap-1 md:grid-cols-2">
+												<pre class="overflow-x-auto whitespace-pre-wrap rounded bg-error/10 p-1 font-mono text-xs text-error">- {prettyValue(change.before)}</pre>
+												<pre class="overflow-x-auto whitespace-pre-wrap rounded bg-success/10 p-1 font-mono text-xs text-success">+ {prettyValue(change.after)}</pre>
+											</div>
+										</div>
 									{/each}
 								</div>
 							{/if}
+							<details class="mt-2">
+								<summary class="cursor-pointer text-sm">Canonical JSON</summary>
+								<pre class="mt-1 max-h-96 overflow-auto rounded bg-base-100 p-2 font-mono text-xs">{JSON.stringify(preview.canonical_json, null, 2)}</pre>
+							</details>
 						</div>
 					</div>
 				{/if}
