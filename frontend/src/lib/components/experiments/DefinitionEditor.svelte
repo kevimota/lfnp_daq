@@ -49,9 +49,17 @@
 			detail: 'environmental HV correction',
 			apply: 'EnvCorrection(sensor="", params={"T": "temperature"}, formula="V0", constants={})'
 		},
+		{ label: 'V1718Crate(...)', detail: 'VME USB Bridge', apply: 'V1718Crate(link=0)' },
 		{ label: 'V965(...)', detail: 'QDC module', apply: 'V965(name="", base_address=0x0)' },
 		{ label: 'V1190(...)', detail: 'TDC module', apply: 'V1190(name="", base_address=0x0)' },
-		{ label: 'ReadoutGroup(...)', detail: 'readout topology', apply: 'ReadoutGroup(name="", modules=[])' }
+		{ label: 'V1290(...)', detail: 'TDC module', apply: 'V1290(name="", base_address=0x0)' },
+		{ label: 'ReadoutGroup(...)', detail: 'readout topology', apply: 'ReadoutGroup(name="", modules=[])' },
+		{ label: 'Digitizer(...)', detail: 'digitizer board', apply: 'Digitizer(name="", digitizer_id=0)' },
+		{
+			label: 'ScalerReadout(...)',
+			detail: 'scaler readout',
+			apply: 'ScalerReadout(name="", interval_seconds=10.0)'
+		}
 	];
 
 	const CONSTRUCTOR_TYPES: Record<string, string> = {
@@ -96,7 +104,8 @@
 		trigger_mode: ['random', 'external'].map((value) => ({ value, type: 'str' })),
 		resolution_ps: ['25', '100', '200', '800'].map((value) => ({ value, type: 'number' })),
 		dead_time_ns: ['5', '10', '30', '100'].map((value) => ({ value, type: 'number' })),
-		threshold_step: ['2', '16'].map((value) => ({ value, type: 'number' }))
+		threshold_step: ['2', '16'].map((value) => ({ value, type: 'number' })),
+		link: Array.from({ length: 20 }, (_, i) => ({ value: String(i), type: 'number' as const }))
 	};
 
 	interface Param {
@@ -200,7 +209,7 @@
 			P('interrupt_level', 'int', 'interrupt level 0-7'),
 			P('interrupt_vector', 'int', 'interrupt vector'),
 			P('block_transfer', 'Dict[str, bool]', 'block transfer settings'),
-			P('channels', 'List[Dict[str, Any]]', 'per-channel configuration')
+			P('channels', 'List[Dict[str, Any]]', 'channel config: [{channel, pedestal, threshold}]')
 		],
 		V1190: V1190_PARAMS,
 		V1290: V1290_PARAMS,
