@@ -243,14 +243,22 @@
 			P('link', 'int', 'digitizer link number 0-19', '0'),
 			P('fast_trigger', 'bool', 'enable TR0 fast trigger (external task trigger)', 'False'),
 			P('fast_trigger_edge', 'str', 'TR0 edge: rising or falling', '"rising"'),
-			P('fast_trigger_threshold_mv', 'float', 'TR0 threshold in mV at connector', '0.0'),
-			P('fast_trigger_offset_mv', 'float', 'TR0 DC offset in mV at connector', '0.0'),
+			P('fast_trigger_threshold_mv', 'float | List[float]', 'TR0 threshold mV: single value or per-group list', '0.0'),
+			P('fast_trigger_offset_mv', 'float | List[float]', 'TR0 DC offset mV: single value or per-group list', '0.0'),
 			P('fast_trigger_digitizing', 'bool', 'digitize the TR0 signal', 'False'),
+			P('sampling_frequency_hz', 'float', 'sampling frequency in Hz', '5000000000.0'),
+			P('record_length', 'int', 'record length in samples (DT5742 fixed at 1024)'),
+			P('post_trigger_size', 'int', 'post-trigger size (%)', '0'),
+			P('dc_offset', 'int | List[int]', 'DC offset DAC code: single value for all channels, or comma list per channel', '0'),
 			P('channels', 'List[int]', 'enabled channel indices (default all)')
 		],
 		DigitizerDT5743: [
 			P('name', 'str', 'digitizer name'),
 			P('link', 'int', 'digitizer link number 0-19', '0'),
+			P('sampling_frequency_hz', 'float', 'sampling frequency in Hz', '3200000000.0'),
+			P('record_length', 'int', 'record length in samples'),
+			P('post_trigger_size', 'int', 'post-trigger size (%)', '0'),
+			P('dc_offset', 'int | List[int]', 'DC offset DAC code: single value for all channels, or comma list per channel', '0'),
 			P('channels', 'List[int]', 'enabled channel indices (default all)')
 		]
 	};
