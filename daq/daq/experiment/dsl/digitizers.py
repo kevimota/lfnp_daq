@@ -50,13 +50,13 @@ def _validate_mv_list_or_scalar(label: str, value) -> Union[float, List[float]]:
 
 class _DigitizerBase(DSLBase):
     BOARD_MODEL: int = 0
-    DEFAULT_SAMPLING_HZ: Optional[float] = None
+    DEFAULT_SAMPLING_GHZ: Optional[float] = None
 
     def __init__(
         self,
         name: str,
         link: int,
-        sampling_frequency_hz: Optional[float] = None,
+        sampling_frequency_ghz: Optional[float] = None,
         record_length: Optional[int] = None,
         post_trigger_size: int = 0,
         dc_offset: Union[int, List[int]] = 0,
@@ -64,18 +64,18 @@ class _DigitizerBase(DSLBase):
     ):
         self.name = name
         self.link = _validate_link(link)
-        if sampling_frequency_hz is not None:
+        if sampling_frequency_ghz is not None:
             if (
-                isinstance(sampling_frequency_hz, bool)
-                or not math.isfinite(float(sampling_frequency_hz))
-                or float(sampling_frequency_hz) <= 0
+                isinstance(sampling_frequency_ghz, bool)
+                or not math.isfinite(float(sampling_frequency_ghz))
+                or float(sampling_frequency_ghz) <= 0
             ):
-                raise ValueError("sampling_frequency_hz must be a positive finite number")
-            sampling_frequency_hz = float(sampling_frequency_hz)
-        self.sampling_frequency_hz = (
-            sampling_frequency_hz
-            if sampling_frequency_hz is not None
-            else self.DEFAULT_SAMPLING_HZ
+                raise ValueError("sampling_frequency_ghz must be a positive finite number (GHz)")
+            sampling_frequency_ghz = float(sampling_frequency_ghz)
+        self.sampling_frequency_ghz = (
+            sampling_frequency_ghz
+            if sampling_frequency_ghz is not None
+            else self.DEFAULT_SAMPLING_GHZ
         )
         if record_length is not None:
             if isinstance(record_length, bool) or int(record_length) <= 0:
@@ -93,7 +93,7 @@ class _DigitizerBase(DSLBase):
             "type": type(self).__name__,
             "name": self.name,
             "link": self.link,
-            "sampling_frequency_hz": self.sampling_frequency_hz,
+            "sampling_frequency_ghz": self.sampling_frequency_ghz,
             "record_length": self.record_length,
             "post_trigger_size": self.post_trigger_size,
             "dc_offset": self.dc_offset,
@@ -105,7 +105,7 @@ class _DigitizerBase(DSLBase):
         return {
             "name": data["name"],
             "link": data["link"],
-            "sampling_frequency_hz": data.get("sampling_frequency_hz"),
+            "sampling_frequency_ghz": data.get("sampling_frequency_ghz"),
             "record_length": data.get("record_length"),
             "post_trigger_size": data.get("post_trigger_size", 0),
             "dc_offset": data.get("dc_offset", 0),
@@ -117,7 +117,7 @@ class DigitizerDT5742(_DigitizerBase):
     """CAEN DT5742 digitizer (board_model 18, 16 channels, TR0 fast trigger)."""
 
     BOARD_MODEL = DT5742_BOARD_MODEL
-    DEFAULT_SAMPLING_HZ = 5_000_000_000.0
+    DEFAULT_SAMPLING_GHZ = 5.0
 
     def __init__(
         self,
@@ -171,7 +171,7 @@ class DigitizerDT5743(_DigitizerBase):
     """CAEN DT5743 digitizer (board_model 27, 8 channels, no fast trigger)."""
 
     BOARD_MODEL = DT5743_BOARD_MODEL
-    DEFAULT_SAMPLING_HZ = 3_200_000_000.0
+    DEFAULT_SAMPLING_GHZ = 3.2
 
     def to_dict(self) -> dict:
         return self._base_dict()

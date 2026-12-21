@@ -1258,8 +1258,9 @@ class ExperimentScanner:
         for digitizer_def in getattr(self.experiment, "digitizers", []):
             cfg = digitizer_def.to_dict()
             cfg["number_of_triggers"] = self.triggers_per_point
-            if cfg.get("sampling_frequency_hz") is not None:
-                cfg["sampling_frequency_hz"] = float(cfg["sampling_frequency_hz"])
+            sampling_ghz = cfg.pop("sampling_frequency_ghz", None)
+            if sampling_ghz is not None:
+                cfg["sampling_frequency_hz"] = float(sampling_ghz) * 1e9
             if cfg.get("record_length") is not None:
                 cfg["record_length"] = int(cfg["record_length"])
             cfg["post_trigger_size"] = int(cfg.get("post_trigger_size", 0))

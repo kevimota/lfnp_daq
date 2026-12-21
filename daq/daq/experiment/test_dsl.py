@@ -159,13 +159,13 @@ def test_digitizer():
 
     # Restored board params + per-channel dc_offset list form
     digi4 = DigitizerDT5743(
-        name="Offsets", link=1, sampling_frequency_hz=1.6e9,
+        name="Offsets", link=1, sampling_frequency_ghz=1.6,
         record_length=2048, post_trigger_size=25, dc_offset=[10, 20, 30],
     )
     assert digi4.dc_offset == [10, 20, 30]
-    assert digi4.sampling_frequency_hz == 1.6e9
+    assert digi4.sampling_frequency_ghz == 1.6
     assert DigitizerDT5743.from_dict(digi4.to_dict()).dc_offset == [10, 20, 30]
-    assert DigitizerDT5742(name="D", link=0).sampling_frequency_hz == 5e9
+    assert DigitizerDT5742(name="D", link=0).sampling_frequency_ghz == 5.0
     assert DigitizerDT5742(name="D", link=0).dc_offset == 0
     with pytest.raises(ValueError, match="dc_offset"):
         DigitizerDT5743(name="Bad", link=0, dc_offset=70000)

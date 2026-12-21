@@ -877,6 +877,7 @@ async def test_scanner_maps_external_fast_trigger_config():
     assert fake.cfg["fast_trigger_dc_offsets"] == [0x8000, 0x8000]
     assert fake.cfg["fast_trigger_edge"] == "falling"
     assert fake.cfg["fast_trigger_digitizing"] is True
+    assert fake.cfg["sampling_frequency_hz"] == 5e9
 
 
 def test_x742_dc_offset_scalar_and_per_channel():
