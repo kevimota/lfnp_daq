@@ -1258,20 +1258,38 @@ class ExperimentScanner:
         for digitizer_def in getattr(self.experiment, "digitizers", []):
             cfg = digitizer_def.to_dict()
             cfg["number_of_triggers"] = self.triggers_per_point
+            if cfg.get("sampling_frequency_hz") is not None:
+                cfg["sampling_frequency_hz"] = float(cfg["sampling_frequency_hz"])
+            if cfg.get("record_length") is not None:
+                cfg["record_length"] = int(cfg["record_length"])
+            cfg["post_trigger_size"] = int(cfg.get("post_trigger_size", 0))
+            cfg["dc_offset"] = cfg.get("dc_offset", 0)
             if self.trigger_mode == "software":
                 cfg["trigger_mode"] = "random"
             elif getattr(digitizer_def, "fast_trigger", False):
                 # Task-level external trigger maps to the DT5742 TR0 fast
                 # trigger with the definition's comparator settings.
+                # Scalar mV values replicate per group (2 groups on DT5742);
+                # lists are applied per group in order.
                 cfg["trigger_mode"] = "fast"
-                threshold_code = _tr0_threshold_mv_to_code(
-                    digitizer_def.fast_trigger_threshold_mv
-                )
-                offset_code = _tr0_dc_offset_mv_to_code(
-                    digitizer_def.fast_trigger_offset_mv
-                )
-                cfg["fast_trigger_thresholds"] = [threshold_code, threshold_code]
-                cfg["fast_trigger_dc_offsets"] = [offset_code, offset_code]
+
+                def _per_group(value):
+                    if isinstance(value, (list, tuple)):
+                        if len(value) > 2:
+                            raise ValueError(
+                                "fast trigger values must have at most 2 entries (one per group)"
+                            )
+                        return list(value)
+                    return [value, value]
+
+                cfg["fast_trigger_thresholds"] = [
+                    _tr0_threshold_mv_to_code(v)
+                    for v in _per_group(digitizer_def.fast_trigger_threshold_mv)
+                ]
+                cfg["fast_trigger_dc_offsets"] = [
+                    _tr0_dc_offset_mv_to_code(v)
+                    for v in _per_group(digitizer_def.fast_trigger_offset_mv)
+                ]
                 cfg["fast_trigger_edge"] = digitizer_def.fast_trigger_edge
                 cfg["fast_trigger_digitizing"] = (
                     digitizer_def.fast_trigger_digitizing

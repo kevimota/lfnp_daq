@@ -447,8 +447,18 @@ class X742Driver(DigitizerDriver):
                     )
 
         # Analog-channel baseline, independent of the TR0 fast-trigger offset.
+        # dc_offset may be a single DAC code applied to every enabled channel
+        # or a list applied in order to the enabled channels.
         offset = cfg.get("dc_offset")
-        if offset is not None:
+        if isinstance(offset, (list, tuple)):
+            if len(offset) > len(self.enabled_channels):
+                raise ValueError(
+                    f"dc_offset has {len(offset)} entries but only "
+                    f"{len(self.enabled_channels)} channels are enabled"
+                )
+            for ch, code in zip(self.enabled_channels, offset):
+                self._caen_call(dev.set_channel_dc_offset, ch, int(code))
+        elif offset is not None:
             code = int(offset)
             for ch in self.enabled_channels:
                 self._caen_call(dev.set_channel_dc_offset, ch, code)
@@ -598,7 +608,15 @@ class X743Driver(DigitizerDriver):
                     dev.set_channel_trigger_threshold, ch, int(thresholds[ch])
                 )
         offset = cfg.get("dc_offset")
-        if offset is not None:
+        if isinstance(offset, (list, tuple)):
+            if len(offset) > len(self.enabled_channels):
+                raise ValueError(
+                    f"dc_offset has {len(offset)} entries but only "
+                    f"{len(self.enabled_channels)} channels are enabled"
+                )
+            for ch, code in zip(self.enabled_channels, offset):
+                self._caen_call(dev.set_channel_dc_offset, ch, int(code))
+        elif offset is not None:
             code = int(offset)
             for ch in self.enabled_channels:
                 self._caen_call(dev.set_channel_dc_offset, ch, code)

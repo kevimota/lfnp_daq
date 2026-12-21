@@ -877,3 +877,33 @@ async def test_scanner_maps_external_fast_trigger_config():
     assert fake.cfg["fast_trigger_dc_offsets"] == [0x8000, 0x8000]
     assert fake.cfg["fast_trigger_edge"] == "falling"
     assert fake.cfg["fast_trigger_digitizing"] is True
+
+
+def test_x742_dc_offset_scalar_and_per_channel():
+    from types import SimpleNamespace
+
+    from ..hardware.digitizer_driver import X742Driver
+
+    class _Dev:
+        def __init__(self):
+            self.offsets = []
+
+        def read_register(self, addr):
+            return 0x200
+
+        def set_channel_dc_offset(self, ch, code):
+            self.offsets.append((ch, code))
+
+    driver = X742Driver(SimpleNamespace(model=18, channels=2))
+    driver.enabled_channels = [0, 1, 2]
+
+    dev = _Dev()
+    driver.configure_triggers(dev, {"dc_offset": 0x8000})
+    assert dev.offsets == [(0, 0x8000), (1, 0x8000), (2, 0x8000)]
+
+    dev = _Dev()
+    driver.configure_triggers(dev, {"dc_offset": [100, 200]})
+    assert dev.offsets == [(0, 100), (1, 200)]
+
+    with pytest.raises(ValueError, match="dc_offset"):
+        driver.configure_triggers(_Dev(), {"dc_offset": [1, 2, 3, 4]})
