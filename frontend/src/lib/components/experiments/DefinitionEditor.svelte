@@ -115,7 +115,15 @@
 		dead_time_ns: ['5', '10', '30', '100'].map((value) => ({ value, type: 'number' })),
 		threshold_step: ['2', '16'].map((value) => ({ value, type: 'number' })),
 		link: Array.from({ length: 20 }, (_, i) => ({ value: String(i), type: 'number' as const })),
-		fast_trigger_edge: ['rising', 'falling'].map((value) => ({ value, type: 'str' as const }))
+		fast_trigger_edge: ['rising', 'falling'].map((value) => ({ value, type: 'str' as const })),
+		'DigitizerDT5742.sampling_frequency_ghz': ['5.0', '2.5', '1.0', '0.75'].map((value) => ({
+			value,
+			type: 'number' as const
+		})),
+		'DigitizerDT5743.sampling_frequency_ghz': ['3.2', '1.6', '0.8', '0.4'].map((value) => ({
+			value,
+			type: 'number' as const
+		}))
 	};
 
 	interface Param {
@@ -730,17 +738,20 @@
 		let quoted = false;
 		let quote = '"';
 		let typed = valueRaw;
+		// Float values may contain a decimal point (e.g. sampling_frequency_ghz=2.)
+		const tokenPattern = param.type.includes('float') ? /^[\d.]*$/ : /^\w*$/;
 		if (valueRaw.startsWith('"') || valueRaw.startsWith("'")) {
 			quoted = true;
 			quote = valueRaw[0];
 			typed = valueRaw.slice(1);
-			if (!/^\w*$/.test(typed)) return null;
-		} else if (valueRaw && !/^\w*$/.test(valueRaw)) {
+			if (!tokenPattern.test(typed)) return null;
+		} else if (valueRaw && !tokenPattern.test(valueRaw)) {
 			return null;
 		}
 		const tokenFrom = pos - typed.length;
 
-		const enumValues = CONSTRUCTOR_ENUMS[param.name];
+		const enumValues =
+			CONSTRUCTOR_ENUMS[`${frame.name}.${param.name}`] ?? CONSTRUCTOR_ENUMS[param.name];
 		if (enumValues) {
 			if (enumValues.some((item) => item.value === typed)) return null;
 			return {
